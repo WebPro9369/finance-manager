@@ -8,7 +8,10 @@ import reports
 
 @pytest.fixture
 def path(tmp_path):
-    return tmp_path / "test.db"
+    p = tmp_path / "test.db"
+    db.add_user("An", p)
+    db.add_user("Binh", p)
+    return p
 
 
 def entry(**kw):
@@ -30,9 +33,10 @@ def test_editing_an_entry_updates_later_balances(path):
     assert list(db.load_entries(path)["balance"]) == [400, 100]
 
 
-def test_old_database_with_balance_column_is_migrated(path):
+def test_old_database_with_balance_column_is_migrated(tmp_path):
     import sqlite3
 
+    path = tmp_path / "old.db"
     conn = sqlite3.connect(path)
     conn.execute(
         "CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, cycle TEXT NOT NULL,"
@@ -58,6 +62,8 @@ def test_bad_cycle_rejected(path, cycle):
 def test_name_required_and_amounts_non_negative(path):
     with pytest.raises(ValueError, match="Name"):
         db.add_entry(entry(name="  "), path)
+    with pytest.raises(ValueError, match="users list"):
+        db.add_entry(entry(name="Stranger"), path)
     with pytest.raises(ValueError, match="negative"):
         db.add_entry(entry(outcome=-5), path)
 
@@ -118,3 +124,52 @@ def test_reports_handle_empty_ledger(path):
     empty = db.load_entries(path)
     for fn in (reports.by_cycle, reports.by_person, reports.person_by_cycle, reports.by_date):
         assert fn(empty).empty
+
+
+def test_users_are_listed_sorted_and_unique(path):
+    db.add_user(" chi ", path)
+    assert db.list_users(path) == ["An", "Binh", "chi"]
+    with pytest.raises(ValueError, match="already exists"):
+        db.add_user("AN", path)
+    with pytest.raises(ValueError, match="required"):
+        db.add_user("  ", path)
+
+
+def test_entry_takes_spelling_from_users_list(path):
+    db.add_entry(entry(name="binh"), path)
+    assert db.load_entries(path)["name"].tolist() == ["Binh"]
+
+
+def test_rename_user_carries_entries(path):
+    db.add_entry(entry(name="An", income=10), path)
+    db.rename_user("An", "Anh", path)
+    assert db.list_users(path) == ["Anh", "Binh"]
+    assert db.load_entries(path)["name"].tolist() == ["Anh"]
+    with pytest.raises(ValueError, match="already exists"):
+        db.rename_user("Anh", "Binh", path)
+
+
+def test_delete_user_refused_while_they_have_entries(path):
+    eid = db.add_entry(entry(name="An"), path)
+    with pytest.raises(ValueError, match="1 ledger entry"):
+        db.delete_user("An", path)
+    db.delete_entries([eid], path)
+    db.delete_user("An", path)
+    assert db.list_users(path) == ["Binh"]
+
+
+def test_names_from_existing_entries_become_users(tmp_path):
+    import sqlite3
+
+    p = tmp_path / "old.db"
+    conn = sqlite3.connect(p)
+    conn.execute(
+        "CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, cycle TEXT NOT NULL,"
+        " date TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL DEFAULT '',"
+        " income REAL NOT NULL DEFAULT 0, outcome REAL NOT NULL DEFAULT 0,"
+        " extra TEXT NOT NULL DEFAULT '')"
+    )
+    conn.execute("INSERT INTO entries (cycle, date, name) VALUES ('12/2026', '2026-12-01', 'Dung')")
+    conn.commit()
+    conn.close()
+    assert db.list_users(p) == ["Dung"]
