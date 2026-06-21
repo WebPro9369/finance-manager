@@ -11,6 +11,7 @@ page = st.navigation(
         st.Page("views/cycle.py", title="Cycle breakdown", icon=":material/calendar_month:"),
         st.Page("views/users.py", title="Users", icon=":material/group:"),
         st.Page("views/teams.py", title="Teams", icon=":material/groups:"),
+        st.Page("views/contents.py", title="Contents", icon=":material/label:"),
     ],
     position="top",
 )
