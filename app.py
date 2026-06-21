@@ -2,17 +2,53 @@
 
 import streamlit as st
 
+import access
+import auth
+import db
+import ui
+
 st.set_page_config(page_title="Finance Manager", page_icon="💰", layout="wide")
 
-page = st.navigation(
-    [
-        st.Page("views/finances.py", title="Finances", icon=":material/account_balance_wallet:", default=True),
-        st.Page("views/summary.py", title="Summary", icon=":material/table_chart:"),
-        st.Page("views/cycle.py", title="Cycle breakdown", icon=":material/calendar_month:"),
-        st.Page("views/users.py", title="Users", icon=":material/group:"),
-        st.Page("views/teams.py", title="Teams", icon=":material/groups:"),
-        st.Page("views/contents.py", title="Contents", icon=":material/label:"),
-    ],
-    position="top",
-)
-page.run()
+st.html(ui.APP_STYLE)
+
+account = auth.current_account()
+
+if account is None:
+    # Nobody is logged in: show only the login (or first-time setup) screen.
+    auth.sync_cookie()
+    if db.has_admin():
+        auth.login_screen()
+    else:
+        auth.setup_screen()
+    st.stop()
+
+
+def page(path: str, title: str, icon: str, default: bool = False) -> st.Page:
+    return st.Page(path, title=title, icon=f":material/{icon}:", default=default)
+
+
+# Each role gets only the pages it may open; the pages check the role again themselves.
+if access.is_admin(account):
+    pages = [
+        page("views/finances.py", "Finances", "account_balance_wallet", default=True),
+        page("views/summary.py", "Summary", "table_chart"),
+        page("views/cycle.py", "Cycle breakdown", "calendar_month"),
+        page("views/users.py", "Users", "group"),
+        page("views/teams.py", "Teams", "groups"),
+        page("views/contents.py", "Contents", "label"),
+        page("views/settings.py", "Settings", "settings"),
+    ]
+elif access.manages_team(account):
+    pages = [
+        page("views/finances.py", "Team records", "account_balance_wallet", default=True),
+        page("views/summary.py", "Summary", "table_chart"),
+        page("views/cycle.py", "Cycle breakdown", "calendar_month"),
+        page("views/my_team.py", "My team", "groups"),
+    ]
+else:
+    pages = [page("views/records.py", "My records", "account_balance_wallet", default=True)]
+pages.append(page("views/account.py", account["name"], "account_circle"))
+
+# Before the page runs: a page may stop early, and the login cookie must still be kept.
+auth.sync_cookie()
+st.navigation(pages, position="top").run()

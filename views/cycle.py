@@ -9,7 +9,7 @@ import streamlit as st
 
 import db
 import summary
-from ui import TABLE_STYLE, fmt
+from ui import TABLE_STYLE, fmt, team_filter
 
 
 def breakdown_html(table: pd.DataFrame) -> str:
@@ -58,15 +58,17 @@ def breakdown_html(table: pd.DataFrame) -> str:
 st.title("Cycle breakdown")
 st.caption(
     "Pick a calc cycle to see each person's income and outcome items by content, next to "
-    "their totals and net (income − outcome). The Total block at the bottom adds up everyone."
+    "their totals and net (income − outcome). The Total block at the bottom adds up everyone "
+    "shown. Pick a team to see only its members."
 )
 
 entries = db.load_entries()
-users = db.list_users()
 
 if entries.empty:
     st.info("There are no entries yet. Add some in the ledger on the Finances page.")
 else:
     cycles = sorted(entries["cycle"].unique(), key=db.cycle_sort_key, reverse=True)
-    cycle = st.selectbox("Calc cycle", cycles, width=220)
+    cycle_col, team_col = st.columns([1, 3])
+    cycle = cycle_col.selectbox("Calc cycle", cycles, width=220)
+    entries, users, team = team_filter(entries, team_col)
     st.html(breakdown_html(summary.cycle_breakdown(entries, users, cycle)))

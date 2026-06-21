@@ -9,7 +9,7 @@ import streamlit as st
 
 import db
 import summary
-from ui import TABLE_STYLE, fmt
+from ui import TABLE_STYLE, fmt, team_filter
 
 def summary_html(table: pd.DataFrame) -> str:
     """The summary as an HTML table, each name spanning its three rows."""
@@ -39,16 +39,19 @@ def summary_html(table: pd.DataFrame) -> str:
 st.title("Summary")
 st.caption(
     "Income, outcome and net for each person, one column per calc cycle. The Total column "
-    "adds up all cycles and the Total rows add up everyone. Net is income − outcome."
+    "adds up all cycles and the Total rows add up everyone shown. Net is income − outcome. "
+    "Pick a team to see only its members."
 )
 
-entries = db.load_entries()
-users = db.list_users()
+all_entries = db.load_entries()
+entries, users, team = team_filter(all_entries)
 
-if not users:
+if not db.list_users():
     st.info("There are no users yet. Add one on the Users page.")
     st.page_link("views/users.py", label="Go to Users", icon=":material/group:")
-elif entries.empty:
+elif all_entries.empty:
     st.info("There are no entries yet. Add some in the ledger on the Finances page.")
+elif entries.empty:
+    st.info(f"Nobody in {team} has entries yet.")
 else:
     st.html(summary_html(summary.by_person_and_cycle(entries, users)))

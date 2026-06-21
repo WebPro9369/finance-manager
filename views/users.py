@@ -1,4 +1,4 @@
-"""Users page: manage the people who can be picked in an entry's Name field."""
+"""Users page: manage the people in the ledger, their roles and their logins."""
 
 from __future__ import annotations
 
@@ -7,15 +7,24 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+import access
+import auth
 import db
+from ui import DATE_FORMAT, require_admin
 
-FIELDS = ["name", "birthday", "team"]
+require_admin()
+
+FIELDS = ["name", "birthday", "team", "role"]
 
 st.title("Users")
 st.caption(
     "The people you can pick in the Name field of an entry. Double-click a cell to change it, "
     "type in the empty bottom row to add someone, or tick a row and press the bin icon to "
-    "remove them. Then press Save."
+    "remove them. To merge two users who are really the same person (a typo, say), rename "
+    "one to the exact name of the other: their records move over and the renamed one "
+    "disappears. Then press Save. Role decides what someone sees once they log in: an "
+    "admin sees and changes everything, a team manager sees their own team, a user sees only "
+    "their own records. Someone can log in once they have a password, set below."
 )
 
 users = db.load_users()
@@ -27,14 +36,31 @@ edited = st.data_editor(
     hide_index=True,
     width="stretch",
     num_rows="dynamic",
-    column_order=FIELDS,
+    column_order=[*FIELDS, "login", "device"],
+    disabled=["login", "device"],
     column_config={
         "name": st.column_config.TextColumn("Name", required=True),
         "birthday": st.column_config.DateColumn(
-            "Birthday", format="DD/MM/YYYY", min_value=date(1900, 1, 1), max_value=date.today()
+            "Birthday", format=DATE_FORMAT, min_value=date(1900, 1, 1), max_value=date.today()
         ),
         "team": st.column_config.SelectboxColumn(
             "Team", options=teams, help="Teams are managed on the Teams page."
+        ),
+        "role": st.column_config.SelectboxColumn(
+            "Role",
+            options=db.ROLES,
+            default="user",
+            required=True,
+            format_func=access.ROLE_LABELS.get,
+            help="Admin: everything. Team manager: their own team. User: their own records.",
+        ),
+        "login": st.column_config.CheckboxColumn(
+            "Can log in", help="Ticked once the person has a password. Set it below."
+        ),
+        "device": st.column_config.CheckboxColumn(
+            "Device registered",
+            help="Ticked once the person has logged in. From then on they can only log in "
+            "from that device, until you reset it below.",
         ),
     },
 )
@@ -61,4 +87,68 @@ if st.button("Save changes", type="primary"):
     else:
         st.session_state["users_no"] = st.session_state.get("users_no", 0) + 1
         st.toast(f"Saved: {len(added)} added, {len(updated)} changed, {len(removed)} removed")
+        st.rerun()
+
+# ---------------------------------------------------------------- logins
+
+st.subheader("Logins")
+st.caption(
+    "Give someone a password so they can log in, or change it. They log in with their name "
+    "and this password, and can change it themselves afterwards. Removing a login keeps "
+    "the person and their records. The first device someone logs in from becomes their "
+    "only device; press Reset device when they change phone or computer, and their next "
+    "login registers the new one."
+)
+
+if users.empty:
+    st.info("Add a user first.")
+else:
+    who_col, password_col, again_col = st.columns(3)
+    labels = {
+        row.id: f"{row.name}  ·  {access.ROLE_LABELS[row.role]}" + ("" if row.login else "  ·  no login")
+        for row in users.itertuples()
+    }
+    login_no = st.session_state.get("login_no", 0)
+    user_id = who_col.selectbox("User", list(labels), format_func=labels.get)
+    password = password_col.text_input(
+        "New password",
+        type="password",
+        key=f"login_password_{login_no}",
+        help=f"At least {db.MIN_PASSWORD} characters.",
+    )
+    again = again_col.text_input("New password again", type="password", key=f"login_again_{login_no}")
+    chosen = users.set_index("id").loc[user_id]
+
+    set_col, remove_col, device_col, _ = st.columns([1, 1, 1, 3])
+    if set_col.button("Set password", type="primary"):
+        if password != again:
+            st.error("The two passwords are not the same.")
+        else:
+            try:
+                db.set_password(user_id, password)
+            except ValueError as err:
+                st.error(str(err))
+            else:
+                if user_id == auth.account()["id"]:
+                    # Setting a password ends that account's logins; keep this one going.
+                    st.session_state["auth_token"] = db.create_session(user_id)
+                st.session_state["login_no"] = login_no + 1  # empties the password boxes
+                st.toast(f"Password set for {chosen['name']}")
+                st.rerun()
+    if remove_col.button("Remove login", disabled=not chosen["login"]):
+        try:
+            db.remove_password(user_id)
+        except ValueError as err:
+            st.error(str(err))
+        else:
+            st.toast(f"{chosen['name']} can no longer log in")
+            st.rerun()
+    if device_col.button(
+        "Reset device",
+        disabled=not chosen["device"],
+        help="Forget this person's device and log them out. Their next login registers "
+        "the device they use then.",
+    ):
+        db.reset_device(user_id)
+        st.toast(f"Device reset for {chosen['name']}")
         st.rerun()
