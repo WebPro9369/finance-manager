@@ -20,7 +20,6 @@ def path(tmp_path):
         ("12/2026", "An", "Food", 0, 50),
         ("12/2026", "Binh", "Food", 0, 70),
         ("12/2026", "Binh", "Refund", 30, 0),
-        ("12/2026", "Binh", "", 0, 5),
         ("01/2027", "An", "Bonus", 999, 0),  # other cycle: must not appear
     ]
     for cycle, name, content, income, outcome in rows:
@@ -28,6 +27,12 @@ def path(tmp_path):
             dict(cycle=cycle, date=date(2026, 12, 5), name=name, content=content,
                  income=income, outcome=outcome),
             p,
+        )
+    # Content is required now, but entries from before that may have none.
+    with db.connect(p) as conn:
+        conn.execute(
+            "INSERT INTO entries (cycle, date, name, content, income, outcome, extra)"
+            " VALUES ('12/2026', '2026-12-05', 'Binh', '', 0, 5, '')"
         )
     return p
 

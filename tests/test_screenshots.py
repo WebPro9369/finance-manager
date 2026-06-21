@@ -11,11 +11,12 @@ import db
 def path(tmp_path):
     p = tmp_path / "test.db"
     db.add_user("An", p)
+    db.add_content("Misc", p)
     return p
 
 
 def add(path):
-    return db.add_entry(dict(cycle="12/2026", date=date(2026, 12, 1), name="An", income=5), path)
+    return db.add_entry(dict(cycle="12/2026", date=date(2026, 12, 1), name="An", content="Misc", income=5), path)
 
 
 def image(fmt="PNG", color="red"):
@@ -67,7 +68,7 @@ def test_deleting_an_entry_deletes_its_file(path):
 def test_editing_an_entry_keeps_its_screenshot(path):
     eid = add(path)
     name = db.set_screenshot(eid, image(), path)
-    db.update_entry(eid, dict(cycle="12/2026", date=date(2026, 12, 2), name="An", income=9), path)
+    db.update_entry(eid, dict(cycle="12/2026", date=date(2026, 12, 2), name="An", content="Misc", income=9), path)
     assert db.load_entries(path)["screenshot"].tolist() == [name]
 
 
