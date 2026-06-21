@@ -5,6 +5,7 @@ description = "Personal finance ledger with multiple report views"
 requires-python = ">=3.11"
 dependencies = [
     "pandas>=2.2",
+    "pillow>=10",
     "streamlit>=1.40",
 ]
 
