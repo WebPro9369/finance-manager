@@ -173,3 +173,26 @@ def test_names_from_existing_entries_become_users(tmp_path):
     conn.commit()
     conn.close()
     assert db.list_users(p) == ["Dung"]
+
+
+def test_load_users_counts_entries(path):
+    db.add_entry(entry(name="An"), path)
+    db.add_entry(entry(name="An"), path)
+    users = db.load_users(path)
+    assert users[["name", "entries"]].values.tolist() == [["An", 2], ["Binh", 0]]
+
+
+def test_save_users_applies_a_batch(path):
+    db.add_entry(entry(name="An", income=5), path)
+    db.save_users(removed=["Binh"], renamed={"An": "Anh"}, added=["Chi"], path=path)
+    assert db.list_users(path) == ["Anh", "Chi"]
+    assert db.load_entries(path)["name"].tolist() == ["Anh"]
+
+
+def test_save_users_is_all_or_nothing(path):
+    db.add_entry(entry(name="Binh"), path)
+    with pytest.raises(ValueError, match="cannot be removed"):
+        db.save_users(removed=["Binh"], renamed={"An": "Anh"}, added=["Chi"], path=path)
+    with pytest.raises(ValueError, match="already exists"):
+        db.save_users(removed=[], renamed={"An": "Anh"}, added=["binh"], path=path)
+    assert db.list_users(path) == ["An", "Binh"]
