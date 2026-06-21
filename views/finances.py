@@ -15,6 +15,7 @@ from ui import LEDGER_COLUMNS, MONEY, fmt
 entries = db.load_entries()
 cycles = sorted(entries["cycle"].unique(), key=db.cycle_sort_key, reverse=True)
 people = db.list_users()
+contents = db.list_contents()
 
 with st.sidebar:
     st.header("Filters")
@@ -56,8 +57,9 @@ if not people:
 
 st.caption(
     "Type a new entry in the empty bottom row, double-click a cell to change it, or tick a "
-    "row and press the bin icon to delete it. Then press Save. Leave Cycle empty to use the "
-    "month of the date. Balance is calculated: the running total of income − outcome."
+    "row and press the bin icon to delete it. Then press Save. Name and Content are picked "
+    "from the Users and Contents pages. Leave Cycle empty to use the month of the date. "
+    "Balance is calculated: the running total of income − outcome."
 )
 edited = st.data_editor(
     view,
@@ -78,7 +80,9 @@ edited = st.data_editor(
             "Date", format="DD/MM/YYYY", required=True, default=date.today()
         ),
         "name": st.column_config.SelectboxColumn("Name", options=people, required=True),
-        "content": st.column_config.TextColumn("Content"),
+        "content": st.column_config.SelectboxColumn(
+            "Content", options=contents, help="Contents are managed on the Contents page."
+        ),
         "income": st.column_config.NumberColumn("Income", min_value=0.0, default=0.0, **MONEY),
         "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, default=0.0, **MONEY),
         "extra": st.column_config.TextColumn("Extra"),
