@@ -50,69 +50,21 @@ m4.metric(
     help="Total income − total outcome across all entries (ignores filters).",
 )
 
-tab_add, tab_ledger, tab_cycle, tab_person, tab_daily = st.tabs(
-    ["➕ Add entry", "Ledger", "By cycle", "By person", "Daily"]
+tab_ledger, tab_cycle, tab_person, tab_daily = st.tabs(
+    ["Ledger", "By cycle", "By person", "Daily"]
 )
-
-# ---------------------------------------------------------------- add entry
-
-with tab_add:
-    # Bumping this counter gives the form fresh widgets after a successful save,
-    # while a failed save keeps what was typed.
-    form_no = st.session_state.setdefault("form_no", 0)
-    today = date.today()
-
-    if not people:
-        st.info("There are no users yet. Add one on the Users page, then pick them here.")
-        st.page_link("views/users.py", label="Go to Users", icon=":material/group:")
-
-    with st.form(f"add_{form_no}"):
-        c1, c2, c3 = st.columns(3)
-        entry_date = c1.date_input("Date", today, format="DD/MM/YYYY")
-        cycle = c2.text_input(
-            "Calc cycle (MM/YYYY)",
-            placeholder=db.cycle_of(today),
-            help="Leave empty to use the month of the date.",
-        )
-        name = c3.selectbox(
-            "Name",
-            people,
-            index=None,
-            placeholder="Pick a user" if people else "No users yet",
-            disabled=not people,
-        )
-        content = st.text_input("Content")
-        c4, c5 = st.columns(2)
-        income = c4.number_input("Income", min_value=0.0, value=0.0, step=1.0)
-        outcome = c5.number_input("Outcome", min_value=0.0, value=0.0, step=1.0)
-        extra = st.text_input("Extra")
-
-        if st.form_submit_button("Add entry", type="primary"):
-            try:
-                db.add_entry(
-                    {
-                        "cycle": cycle.strip() or db.cycle_of(entry_date),
-                        "date": entry_date,
-                        "name": name,
-                        "content": content,
-                        "income": income,
-                        "outcome": outcome,
-                        "extra": extra,
-                    }
-                )
-            except ValueError as err:
-                st.error(str(err))
-            else:
-                st.session_state["form_no"] = form_no + 1
-                st.toast("Entry added")
-                st.rerun()
 
 # ---------------------------------------------------------------- ledger
 
 with tab_ledger:
+    if not people:
+        st.info("There are no users yet. Add one on the Users page, then pick them in the Name column.")
+        st.page_link("views/users.py", label="Go to Users", icon=":material/group:")
+
     st.caption(
-        "Every entry, oldest first. Edit cells, add rows or delete rows here, then press Save. "
-        "Balance is calculated: the running total of income − outcome."
+        "Type a new entry in the empty bottom row, double-click a cell to change it, or tick a "
+        "row and press the bin icon to delete it. Then press Save. Leave Cycle empty to use the "
+        "month of the date. Balance is calculated: the running total of income − outcome."
     )
     edited = st.data_editor(
         view,
@@ -125,13 +77,17 @@ with tab_ledger:
         column_config={
             **MONEY_COLUMNS,
             "cycle": st.column_config.TextColumn(
-                "Cycle", required=True, validate=r"^(0[1-9]|1[0-2])/\d{4}$"
+                "Cycle",
+                validate=r"^(0[1-9]|1[0-2])/\d{4}$",
+                help="MM/YYYY, e.g. 12/2026. Empty means the month of the date.",
             ),
-            "date": st.column_config.DateColumn("Date", format="DD/MM/YYYY", required=True),
+            "date": st.column_config.DateColumn(
+                "Date", format="DD/MM/YYYY", required=True, default=date.today()
+            ),
             "name": st.column_config.SelectboxColumn("Name", options=people, required=True),
             "content": st.column_config.TextColumn("Content"),
-            "income": st.column_config.NumberColumn("Income", min_value=0.0, **MONEY),
-            "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, **MONEY),
+            "income": st.column_config.NumberColumn("Income", min_value=0.0, default=0.0, **MONEY),
+            "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, default=0.0, **MONEY),
             "extra": st.column_config.TextColumn("Extra"),
         },
     )
