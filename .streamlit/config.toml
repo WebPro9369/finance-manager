@@ -1,0 +1,4 @@
+[server]
+# Pick up code changes straight away instead of showing a "File change — Rerun" bar
+# while the page keeps running the old code.
+runOnSave = true
