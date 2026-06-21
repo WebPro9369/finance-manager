@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import date
 
 import pandas as pd
@@ -9,6 +10,68 @@ import streamlit as st
 
 import db
 from ui import LEDGER_COLUMNS, MONEY, fmt, screenshot_preview
+
+SCREENSHOT_COLUMN = "Screenshot"
+
+# Shown in the Screenshot cell of rows without an image.
+ADD_IMAGE_HINT = "data:image/svg+xml;base64," + base64.b64encode(
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="64">'
+    b'<text x="100" y="38" text-anchor="middle" font-family="sans-serif" font-size="15" '
+    b'fill="#8a8a8a">+ Add image</text></svg>'
+).decode()
+
+# The grid does not tell Python which cell was clicked, and image cells are not
+# editable. This script-only component watches clicks on the grid and reports the
+# row when the selected cell is in the Screenshot column. It reads the grid's
+# accessibility table: cells have ids like "glide-cell-<column>-<row>".
+CLICK_JS = """
+export default function (component) {
+  const { data, setTriggerValue } = component;
+  const SELECTED = 'td[role="gridcell"][aria-selected="true"]';
+  const gridOf = (el) => el.closest && el.closest('[data-testid="stDataFrame"]');
+  const selectedId = (grid) => (grid.querySelector(SELECTED) || {}).id || "";
+
+  for (const [type, handler] of window.__ledgerShotHandlers || []) {
+    document.removeEventListener(type, handler, true);
+  }
+
+  // The accessibility table catches up with a click a moment later, so note the
+  // selection when the press starts and wait for it to move.
+  let before = "";
+  const onDown = (event) => {
+    const grid = gridOf(event.target);
+    if (grid) before = selectedId(grid);
+  };
+  const report = (grid) => {
+    const cell = grid.querySelector(SELECTED);
+    if (!cell) return;
+    const header = grid.querySelector(
+      '[role="columnheader"][aria-colindex="' + cell.getAttribute("aria-colindex") + '"]'
+    );
+    if (!header || header.textContent.trim() !== data.column) return;
+    const row = Number(cell.id.split("-").pop());
+    if (Number.isInteger(row)) setTriggerValue("clicked", { row: row, at: Date.now() });
+  };
+  const onClick = (event) => {
+    const grid = gridOf(event.target);
+    // Clicks on cells land on the grid's scroll layer, not on its toolbar or search box.
+    if (!grid || !event.target.closest(".dvn-scroller")) return;
+    const was = before;
+    let tries = 0;
+    const timer = setInterval(() => {
+      tries += 1;
+      if (selectedId(grid) !== was || tries >= 12) {
+        clearInterval(timer);
+        report(grid);
+      }
+    }, 50);
+  };
+  window.__ledgerShotHandlers = [["pointerdown", onDown], ["click", onClick]];
+  document.addEventListener("pointerdown", onDown, true);
+  document.addEventListener("click", onClick, true);
+}
+"""
+screenshot_cell_click = st.components.v2.component("ledger_screenshot_click", js=CLICK_JS)
 
 # ---------------------------------------------------------------- data + filters
 
@@ -34,9 +97,8 @@ if search:
     ].str.contains(search, case=False, regex=False)
     view = view[hit]
 view = view.reset_index(drop=True)
-view["preview"] = view["screenshot"].map(screenshot_preview)
-view["attach"] = False  # ticking this cell opens the screenshot dialog for the row
-has_screenshots = view["preview"].notna().any()
+view["preview"] = view["screenshot"].map(screenshot_preview).fillna(ADD_IMAGE_HINT)
+has_screenshots = (view["screenshot"] != "").any()
 
 # ---------------------------------------------------------------- header
 
@@ -63,7 +125,7 @@ st.caption(
     "row and press the bin icon to delete it. Then press Save. Name and Content are picked "
     "from the Users and Contents pages. Leave Cycle empty to use the month of the date. "
     "Balance is calculated: the running total of income − outcome. Click a row's Screenshot "
-    "cell to pick the image that proves it; unsaved changes are saved first."
+    "cell to pick the image that proves it; the picture then shows in that cell."
 )
 edited = st.data_editor(
     view,
@@ -72,7 +134,8 @@ edited = st.data_editor(
     width="stretch",
     num_rows="dynamic",
     row_height=64 if has_screenshots else None,  # room for the thumbnails
-    column_order=[*LEDGER_COLUMNS, "attach", "preview"],
+    placeholder="",  # empty cells stay blank, as in a spreadsheet
+    column_order=[*LEDGER_COLUMNS, "preview"],
     disabled=["balance", "preview"],
     column_config={
         "balance": st.column_config.NumberColumn("Balance", **MONEY),
@@ -91,12 +154,10 @@ edited = st.data_editor(
         "income": st.column_config.NumberColumn("Income", min_value=0.0, default=0.0, **MONEY),
         "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, default=0.0, **MONEY),
         "extra": st.column_config.TextColumn("Extra"),
-        "attach": st.column_config.CheckboxColumn(
-            "Screenshot",
-            default=False,
-            help="Click to pick, replace or remove the image that proves this entry.",
+        "preview": st.column_config.ImageColumn(
+            SCREENSHOT_COLUMN,
+            help="Click a cell to pick, replace or remove the image that proves the entry.",
         ),
-        "preview": st.column_config.ImageColumn("Preview", help="Double-click to enlarge."),
     },
 )
 
@@ -122,7 +183,7 @@ def pending_changes(edited: pd.DataFrame) -> tuple[list[dict], dict[int, dict], 
 
 
 def reset_ledger() -> None:
-    """Give the grid a fresh state: clears edits and any ticked Screenshot cell."""
+    """Give the grid a fresh state: clears edits and the selected cell."""
     st.session_state["ledger_no"] = st.session_state.get("ledger_no", 0) + 1
 
 
@@ -169,11 +230,13 @@ def save_changes(added: list[dict], updated: dict[int, dict], deleted: list[int]
 
 added, updated, deleted = pending_changes(edited)
 
-# Clicking a Screenshot cell ticks it. Anything unsaved is saved first (a new row
-# needs an id before it can hold a screenshot), then the dialog opens for that row.
-clicked = edited[edited["attach"].fillna(False).astype(bool)]
-if len(clicked):
-    target = clicked.iloc[0]
+# A click on a Screenshot cell opens the dialog for that row. Anything unsaved is
+# saved first, because a new row needs an id before it can hold a screenshot.
+click = screenshot_cell_click(
+    data={"column": SCREENSHOT_COLUMN}, on_clicked_change=lambda: None, key="shot_click"
+).clicked
+if click and 0 <= click["row"] < len(edited):
+    target = edited.iloc[click["row"]]
     if added or updated or deleted:
         try:
             new_ids = save_changes(added, updated, deleted)
@@ -182,7 +245,7 @@ if len(clicked):
         else:
             if pd.isna(target["id"]):
                 new_rows = edited[edited["id"].isna()].index.tolist()
-                target_id = new_ids[new_rows.index(clicked.index[0])]
+                target_id = new_ids[new_rows.index(edited.index[click["row"]])]
             else:
                 target_id = int(target["id"])
             st.session_state["shot_open"] = target_id
