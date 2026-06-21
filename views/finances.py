@@ -35,6 +35,7 @@ if search:
     view = view[hit]
 view = view.reset_index(drop=True)
 view["preview"] = view["screenshot"].map(screenshot_preview)
+view["attach"] = False  # ticking this cell opens the screenshot dialog for the row
 has_screenshots = view["preview"].notna().any()
 
 # ---------------------------------------------------------------- header
@@ -61,8 +62,8 @@ st.caption(
     "Type a new entry in the empty bottom row, double-click a cell to change it, or tick a "
     "row and press the bin icon to delete it. Then press Save. Name and Content are picked "
     "from the Users and Contents pages. Leave Cycle empty to use the month of the date. "
-    "Balance is calculated: the running total of income − outcome. Screenshots are attached "
-    "below the table; double-click a thumbnail to enlarge it."
+    "Balance is calculated: the running total of income − outcome. Click the Screenshot cell "
+    "of a saved row to pick the image that proves it."
 )
 edited = st.data_editor(
     view,
@@ -71,7 +72,7 @@ edited = st.data_editor(
     width="stretch",
     num_rows="dynamic",
     row_height=64 if has_screenshots else None,  # room for the thumbnails
-    column_order=[*LEDGER_COLUMNS, "preview"],
+    column_order=[*LEDGER_COLUMNS, "attach", "preview"],
     disabled=["balance", "preview"],
     column_config={
         "balance": st.column_config.NumberColumn("Balance", **MONEY),
@@ -90,38 +91,97 @@ edited = st.data_editor(
         "income": st.column_config.NumberColumn("Income", min_value=0.0, default=0.0, **MONEY),
         "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, default=0.0, **MONEY),
         "extra": st.column_config.TextColumn("Extra"),
-        "preview": st.column_config.ImageColumn(
-            "Screenshot", help="Proof of the income or outcome. Attach one below the table."
+        "attach": st.column_config.CheckboxColumn(
+            "Screenshot",
+            default=False,
+            help="Click to pick, replace or remove the image that proves this entry.",
         ),
+        "preview": st.column_config.ImageColumn("Preview", help="Double-click to enlarge."),
     },
 )
 
-save_col, export_col = st.columns([1, 3])
-if save_col.button("Save changes", type="primary"):
+
+
+def pending_changes(edited: pd.DataFrame) -> tuple[list[dict], dict[int, dict], list[int]]:
+    """What the grid holds that is not saved yet: new rows, changed rows by id, deleted ids."""
     original = view.set_index("id")
     kept_ids = set(edited["id"].dropna().astype(int))
     deleted = [i for i in original.index if i not in kept_ids]
-    added = updated = 0
+    added, updated = [], {}
+    for row in edited.to_dict("records"):
+        if pd.isna(row["id"]):
+            added.append(row)
+            continue
+        before = original.loc[int(row["id"])]
+        if any(
+            not (pd.isna(row[c]) and pd.isna(before[c])) and row[c] != before[c]
+            for c in db.COLUMNS
+        ):
+            updated[int(row["id"])] = row
+    return added, updated, deleted
+
+
+def reset_ledger() -> None:
+    """Give the grid a fresh state: clears edits and any ticked Screenshot cell."""
+    st.session_state["ledger_no"] = st.session_state.get("ledger_no", 0) + 1
+
+
+@st.dialog("Screenshot", on_dismiss=reset_ledger)
+def screenshot_dialog(entry_id: int) -> None:
+    row = view.set_index("id").loc[entry_id]
+    amount = f"+{fmt(row['income'])}" if row["income"] else f"−{fmt(row['outcome'])}"
+    parts = [row["date"].strftime("%d/%m/%Y"), row["name"], row["content"], amount]
+    st.caption(" · ".join(part for part in parts if part))
+
+    current = row["screenshot"]
+    upload = st.file_uploader(
+        "Replace with another image" if current else "Pick the image that proves this entry",
+        type=["png", "jpg", "jpeg", "webp", "gif"],
+    )
+    if upload is not None:
+        try:
+            db.set_screenshot(entry_id, upload.getvalue())
+        except ValueError as err:
+            st.error(str(err))
+        else:
+            reset_ledger()
+            st.toast("Screenshot saved")
+            st.rerun()
+
+    if current and db.screenshot_path(current).exists():
+        st.image(str(db.screenshot_path(current)))
+        if st.button("Remove screenshot"):
+            db.remove_screenshot(entry_id)
+            reset_ledger()
+            st.toast("Screenshot removed")
+            st.rerun()
+
+
+added, updated, deleted = pending_changes(edited)
+
+clicked = edited[edited["attach"].fillna(False).astype(bool)]
+if len(clicked):
+    if added or updated or deleted or pd.isna(clicked.iloc[0]["id"]):
+        st.warning(
+            "Save your changes first, then click the Screenshot cell again. "
+            "A screenshot can only be attached to a saved row."
+        )
+    else:
+        screenshot_dialog(int(clicked.iloc[0]["id"]))
+
+save_col, export_col = st.columns([1, 3])
+if save_col.button("Save changes", type="primary"):
     try:
-        for row in edited.to_dict("records"):
-            if pd.isna(row["id"]):
-                db.add_entry(row)
-                added += 1
-                continue
-            before = original.loc[int(row["id"])]
-            changed = any(
-                not (pd.isna(row[c]) and pd.isna(before[c])) and row[c] != before[c]
-                for c in db.COLUMNS
-            )
-            if changed:
-                db.update_entry(int(row["id"]), row)
-                updated += 1
+        for row in added:
+            db.add_entry(row)
+        for entry_id, row in updated.items():
+            db.update_entry(entry_id, row)
         db.delete_entries(deleted)
     except ValueError as err:
         st.error(str(err))
     else:
-        st.session_state["ledger_no"] = st.session_state.get("ledger_no", 0) + 1
-        st.toast(f"Saved: {added} added, {updated} updated, {len(deleted)} deleted")
+        reset_ledger()
+        st.toast(f"Saved: {len(added)} added, {len(updated)} updated, {len(deleted)} deleted")
         st.rerun()
 
 export_col.download_button(
@@ -130,53 +190,3 @@ export_col.download_button(
     file_name="ledger.csv",
     mime="text/csv",
 )
-
-# ---------------------------------------------------------------- screenshots
-
-st.subheader("Screenshots")
-if view.empty:
-    st.caption("Save an entry first, then attach the screenshot that proves it here.")
-else:
-    st.caption(
-        "Attach the image that proves an entry's income or outcome. One per entry; attaching "
-        "another replaces it."
-    )
-    rows = view.set_index("id")
-
-    def entry_label(entry_id: int) -> str:
-        row = rows.loc[entry_id]
-        amount = f"+{fmt(row['income'])}" if row["income"] else f"−{fmt(row['outcome'])}"
-        parts = [row["date"].strftime("%d/%m/%Y"), row["name"], row["content"], amount]
-        return " · ".join(p for p in parts if p) + ("  📎" if row["screenshot"] else "")
-
-    shots_no = st.session_state.get("shots_no", 0)  # fresh uploader after each change
-    pick_col, file_col = st.columns(2)
-    entry_id = pick_col.selectbox(
-        "Entry", rows.index.tolist(), format_func=entry_label, key="shot_entry"
-    )
-    upload = file_col.file_uploader(
-        "Image file", type=["png", "jpg", "jpeg", "webp", "gif"], key=f"shot_file_{shots_no}"
-    )
-    current = rows.loc[entry_id, "screenshot"]
-
-    attach_col, remove_col, _ = st.columns([1, 1, 3])
-    if attach_col.button(
-        "Replace screenshot" if current else "Attach screenshot",
-        type="primary",
-        disabled=upload is None,
-    ):
-        try:
-            db.set_screenshot(entry_id, upload.getvalue())
-        except ValueError as err:
-            st.error(str(err))
-        else:
-            st.session_state["shots_no"] = shots_no + 1
-            st.toast("Screenshot attached")
-            st.rerun()
-    if remove_col.button("Remove screenshot", disabled=not current):
-        db.remove_screenshot(entry_id)
-        st.toast("Screenshot removed")
-        st.rerun()
-
-    if current and db.screenshot_path(current).exists():
-        st.image(str(db.screenshot_path(current)), caption=entry_label(entry_id).removesuffix("  📎"))
