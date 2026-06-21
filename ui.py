@@ -19,7 +19,7 @@ TABLE_STYLE = """
 .summary thead th.group { text-align: center; }
 .summary td.name { font-weight: 600; vertical-align: middle; white-space: nowrap; }
 .summary td.metric { white-space: nowrap; opacity: 0.8; }
-.summary td.kind { vertical-align: middle; white-space: nowrap; }
+.summary td.span { vertical-align: middle; }
 .summary td.amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .summary td.total, .summary th.total { font-weight: 700; background: rgba(128, 128, 128, 0.08); }
 .summary tr.first td { border-top-width: 2px; }
