@@ -28,12 +28,16 @@ CREATE TABLE IF NOT EXISTS entries (
     outcome REAL NOT NULL DEFAULT 0,
     extra   TEXT NOT NULL DEFAULT ''
 );
-CREATE TABLE IF NOT EXISTS users (
+CREATE TABLE IF NOT EXISTS teams (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE
 );
--- Entries made before the users list existed: keep their names pickable.
-INSERT OR IGNORE INTO users (name) SELECT DISTINCT name FROM entries;
+CREATE TABLE IF NOT EXISTS users (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    name     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    birthday TEXT,                              -- ISO YYYY-MM-DD, optional
+    team_id  INTEGER REFERENCES teams(id)       -- optional; a user is in at most one team
+);
 """
 
 
@@ -47,6 +51,14 @@ def connect(path: Path | str | None = None):
         # Databases from before balance became a calculated value still have the column.
         if any(row[1] == "balance" for row in conn.execute("PRAGMA table_info(entries)")):
             conn.execute("ALTER TABLE entries DROP COLUMN balance")
+        # Users tables from before birthdays and teams were added.
+        user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+        if "birthday" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN birthday TEXT")
+        if "team_id" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN team_id INTEGER REFERENCES teams(id)")
+        # Entries made before the users list existed: keep their names pickable.
+        conn.execute("INSERT OR IGNORE INTO users (name) SELECT DISTINCT name FROM entries")
         yield conn
         conn.commit()
     finally:
@@ -110,85 +122,178 @@ def _user_name(conn: sqlite3.Connection, name: str) -> str:
     return row[0]
 
 
+def _blank(value) -> bool:
+    return value is None or (not isinstance(value, str) and pd.isna(value)) or str(value).strip() == ""
+
+
+def _unique_name(value, what: str) -> str:
+    if _blank(value):
+        raise ValueError(f"{what} name is required")
+    return str(value).strip()
+
+
+# ---------------------------------------------------------------- teams
+
+
+def list_teams(path: Path | str | None = None) -> list[str]:
+    return load_teams(path)["name"].tolist()
+
+
+def load_teams(path: Path | str | None = None) -> pd.DataFrame:
+    """Teams sorted by name, with how many users each has."""
+    with connect(path) as conn:
+        return pd.read_sql_query(
+            "SELECT t.id, t.name, COUNT(u.id) AS members FROM teams t"
+            " LEFT JOIN users u ON u.team_id = t.id"
+            " GROUP BY t.id ORDER BY t.name COLLATE NOCASE",
+            conn,
+        )
+
+
+def _add_team(conn: sqlite3.Connection, name) -> None:
+    name = _unique_name(name, "Team")
+    try:
+        conn.execute("INSERT INTO teams (name) VALUES (?)", (name,))
+    except sqlite3.IntegrityError:
+        raise ValueError(f"Team {name!r} already exists") from None
+
+
+def add_team(name: str, path: Path | str | None = None) -> None:
+    with connect(path) as conn:
+        _add_team(conn, name)
+
+
+def save_teams(
+    removed: list[int],
+    renamed: dict[int, str],
+    added: list[str],
+    path: Path | str | None = None,
+) -> None:
+    """Apply a batch of team changes by team id. If any one is invalid, none are applied.
+
+    Removing a team leaves its members in the users list, without a team.
+    """
+    with connect(path) as conn:
+        for team_id in removed:
+            conn.execute("UPDATE users SET team_id = NULL WHERE team_id = ?", (int(team_id),))
+            conn.execute("DELETE FROM teams WHERE id = ?", (int(team_id),))
+        for team_id, name in renamed.items():
+            name = _unique_name(name, "Team")
+            try:
+                conn.execute("UPDATE teams SET name = ? WHERE id = ?", (name, int(team_id)))
+            except sqlite3.IntegrityError:
+                raise ValueError(f"Team {name!r} already exists") from None
+        for name in added:
+            _add_team(conn, name)
+
+
+# ---------------------------------------------------------------- users
+
+
 def list_users(path: Path | str | None = None) -> list[str]:
     return load_users(path)["name"].tolist()
 
 
 def load_users(path: Path | str | None = None) -> pd.DataFrame:
-    """Users sorted by name, with how many ledger entries each has."""
+    """Users sorted by name: birthday (datetime64, NaT if unset), team name, entry count."""
     with connect(path) as conn:
-        return pd.read_sql_query(
-            "SELECT u.id, u.name, COUNT(e.id) AS entries FROM users u"
+        df = pd.read_sql_query(
+            "SELECT u.id, u.name, u.birthday, t.name AS team, COUNT(e.id) AS entries"
+            " FROM users u LEFT JOIN teams t ON t.id = u.team_id"
             " LEFT JOIN entries e ON e.name = u.name"
             " GROUP BY u.id ORDER BY u.name COLLATE NOCASE",
             conn,
         )
+    df["birthday"] = pd.to_datetime(df["birthday"])
+    df["team"] = df["team"].astype("object")
+    return df
 
 
-def _add_user(conn: sqlite3.Connection, name: str) -> None:
-    name = (name or "").strip()
-    if not name:
-        raise ValueError("User name is required")
+def _user_fields(conn: sqlite3.Connection, user: dict) -> tuple[str, str | None, int | None]:
+    """Validate one user row into (name, birthday ISO or None, team id or None)."""
+    name = _unique_name(user.get("name"), "User")
+
+    birthday = user.get("birthday")
+    if _blank(birthday):
+        birthday = None
+    else:
+        birthday = pd.Timestamp(birthday).date()
+        if birthday > date.today():
+            raise ValueError(f"Birthday of {name!r} cannot be in the future")
+        birthday = birthday.isoformat()
+
+    team = user.get("team")
+    if _blank(team):
+        team_id = None
+    else:
+        row = conn.execute("SELECT id FROM teams WHERE name = ?", (str(team).strip(),)).fetchone()
+        if not row:
+            raise ValueError(f"{team!r} is not a team. Add it on the Teams page first.")
+        team_id = row[0]
+    return name, birthday, team_id
+
+
+def _add_user(conn: sqlite3.Connection, user: dict) -> None:
+    name, birthday, team_id = _user_fields(conn, user)
     try:
-        conn.execute("INSERT INTO users (name) VALUES (?)", (name,))
+        conn.execute(
+            "INSERT INTO users (name, birthday, team_id) VALUES (?, ?, ?)", (name, birthday, team_id)
+        )
     except sqlite3.IntegrityError:
         raise ValueError(f"User {name!r} already exists") from None
 
 
-def _rename_user(conn: sqlite3.Connection, old: str, new: str) -> None:
-    new = (new or "").strip()
-    if not new:
-        raise ValueError("User name is required")
-    old = _user_name(conn, old)
+def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
+    """Change a user's details. On a rename their existing entries follow the new name."""
+    name, birthday, team_id = _user_fields(conn, user)
+    (old,) = conn.execute("SELECT name FROM users WHERE id = ?", (int(user_id),)).fetchone()
     try:
-        conn.execute("UPDATE users SET name = ? WHERE name = ?", (new, old))
+        conn.execute(
+            "UPDATE users SET name = ?, birthday = ?, team_id = ? WHERE id = ?",
+            (name, birthday, team_id, int(user_id)),
+        )
     except sqlite3.IntegrityError:
-        raise ValueError(f"User {new!r} already exists") from None
-    conn.execute("UPDATE entries SET name = ? WHERE name = ?", (new, old))
+        raise ValueError(f"User {name!r} already exists") from None
+    conn.execute("UPDATE entries SET name = ? WHERE name = ?", (name, old))
 
 
-def _delete_user(conn: sqlite3.Connection, name: str) -> None:
-    name = _user_name(conn, name)
+def _delete_user(conn: sqlite3.Connection, user_id: int) -> None:
+    """Remove a user. Refused while they still have entries."""
+    (name,) = conn.execute("SELECT name FROM users WHERE id = ?", (int(user_id),)).fetchone()
     (count,) = conn.execute("SELECT COUNT(*) FROM entries WHERE name = ?", (name,)).fetchone()
     if count:
         raise ValueError(
             f"{name!r} has {count} ledger entr{'y' if count == 1 else 'ies'}, so cannot be "
             "removed. Delete or reassign those entries first."
         )
-    conn.execute("DELETE FROM users WHERE name = ?", (name,))
+    conn.execute("DELETE FROM users WHERE id = ?", (int(user_id),))
 
 
-def add_user(name: str, path: Path | str | None = None) -> None:
+def add_user(name: str, path: Path | str | None = None, birthday=None, team=None) -> None:
     with connect(path) as conn:
-        _add_user(conn, name)
-
-
-def rename_user(old: str, new: str, path: Path | str | None = None) -> None:
-    """Rename a user; their existing entries follow the new name."""
-    with connect(path) as conn:
-        _rename_user(conn, old, new)
-
-
-def delete_user(name: str, path: Path | str | None = None) -> None:
-    """Remove a user. Refused while they still have entries."""
-    with connect(path) as conn:
-        _delete_user(conn, name)
+        _add_user(conn, {"name": name, "birthday": birthday, "team": team})
 
 
 def save_users(
-    removed: list[str],
-    renamed: dict[str, str],
-    added: list[str],
+    removed: list[int],
+    updated: dict[int, dict],
+    added: list[dict],
     path: Path | str | None = None,
 ) -> None:
-    """Apply a batch of user changes. If any one is invalid, none are applied."""
+    """Apply a batch of user changes by user id. If any one is invalid, none are applied.
+
+    User rows are dicts with `name`, and optionally `birthday` and `team` (a team name).
+    """
     with connect(path) as conn:
-        for name in removed:
-            _delete_user(conn, name)
-        for old, new in renamed.items():
-            _rename_user(conn, old, new)
-        for name in added:
-            _add_user(conn, name)
+        for user_id in removed:
+            _delete_user(conn, user_id)
+        for user_id, user in updated.items():
+            _update_user(conn, user_id, user)
+        for user in added:
+            _add_user(conn, user)
+
+
+# ---------------------------------------------------------------- entries
 
 
 def add_entry(entry: dict, path: Path | str | None = None) -> int:
