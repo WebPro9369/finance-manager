@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import io
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
+from PIL import Image, UnidentifiedImageError
 
 DB_PATH = Path(__file__).parent / "data" / "finance.db"
 
@@ -26,7 +29,8 @@ CREATE TABLE IF NOT EXISTS entries (
     content TEXT NOT NULL DEFAULT '',
     income  REAL NOT NULL DEFAULT 0,
     outcome REAL NOT NULL DEFAULT 0,
-    extra   TEXT NOT NULL DEFAULT ''
+    extra   TEXT NOT NULL DEFAULT '',
+    screenshot TEXT NOT NULL DEFAULT ''  -- file name inside the screenshots folder, or empty
 );
 CREATE TABLE IF NOT EXISTS teams (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,6 +59,8 @@ def connect(path: Path | str | None = None):
         # Databases from before balance became a calculated value still have the column.
         if any(row[1] == "balance" for row in conn.execute("PRAGMA table_info(entries)")):
             conn.execute("ALTER TABLE entries DROP COLUMN balance")
+        if not any(row[1] == "screenshot" for row in conn.execute("PRAGMA table_info(entries)")):
+            conn.execute("ALTER TABLE entries ADD COLUMN screenshot TEXT NOT NULL DEFAULT ''")
         # Users tables from before birthdays and teams were added.
         user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
         if "birthday" not in user_columns:
@@ -408,19 +414,84 @@ def update_entry(entry_id: int, entry: dict, path: Path | str | None = None) -> 
 
 
 def delete_entries(ids: list[int], path: Path | str | None = None) -> None:
+    """Delete entries, along with their screenshot files."""
+    ids = [int(i) for i in ids]
     with connect(path) as conn:
-        conn.executemany("DELETE FROM entries WHERE id = ?", [(int(i),) for i in ids])
+        marks = ", ".join("?" * len(ids))
+        files = [
+            r[0]
+            for r in conn.execute(
+                f"SELECT screenshot FROM entries WHERE id IN ({marks}) AND screenshot <> ''", ids
+            )
+        ]
+        conn.executemany("DELETE FROM entries WHERE id = ?", [(i,) for i in ids])
+    for name in files:
+        screenshot_path(name, path).unlink(missing_ok=True)
 
 
 def load_entries(path: Path | str | None = None) -> pd.DataFrame:
     """All entries, oldest first, with `date` as datetime.date objects.
 
     `balance` is the running total of income - outcome up to and including each entry.
+    `screenshot` is the entry's screenshot file name, or empty.
     """
     with connect(path) as conn:
         df = pd.read_sql_query(
-            f"SELECT id, {', '.join(COLUMNS)} FROM entries ORDER BY date, id", conn
+            f"SELECT id, {', '.join(COLUMNS)}, screenshot FROM entries ORDER BY date, id", conn
         )
     df["date"] = pd.to_datetime(df["date"]).dt.date
-    df.insert(len(df.columns) - 1, "balance", (df["income"] - df["outcome"]).cumsum().round(2))
+    balance = (df["income"] - df["outcome"]).cumsum().round(2)
+    df.insert(df.columns.get_loc("extra"), "balance", balance)
     return df
+
+
+# ---------------------------------------------------------------- screenshots
+
+# Pillow format name -> file extension, for the image types accepted as screenshots.
+IMAGE_TYPES = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp", "GIF": ".gif"}
+
+
+def screenshots_dir(path: Path | str | None = None) -> Path:
+    """Folder holding screenshot files, next to the database."""
+    return Path(path or DB_PATH).parent / "screenshots"
+
+
+def screenshot_path(name: str, path: Path | str | None = None) -> Path:
+    return screenshots_dir(path) / name
+
+
+def set_screenshot(entry_id: int, data: bytes, path: Path | str | None = None) -> str:
+    """Attach an image to an entry as its screenshot, replacing any earlier one.
+
+    The file type is taken from the image data itself, not from a file name.
+    Returns the stored file name.
+    """
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            kind = image.format
+            image.verify()
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+        raise ValueError("That file is not a readable image") from None
+    if kind not in IMAGE_TYPES:
+        raise ValueError("Screenshot must be a PNG, JPEG, WEBP or GIF image")
+
+    entry_id = int(entry_id)
+    with connect(path) as conn:
+        row = conn.execute("SELECT screenshot FROM entries WHERE id = ?", (entry_id,)).fetchone()
+        if row is None:
+            raise ValueError("That entry no longer exists")
+        name = f"{entry_id}-{uuid.uuid4().hex[:8]}{IMAGE_TYPES[kind]}"
+        screenshots_dir(path).mkdir(parents=True, exist_ok=True)
+        screenshot_path(name, path).write_bytes(data)
+        conn.execute("UPDATE entries SET screenshot = ? WHERE id = ?", (name, entry_id))
+    if row[0]:
+        screenshot_path(row[0], path).unlink(missing_ok=True)
+    return name
+
+
+def remove_screenshot(entry_id: int, path: Path | str | None = None) -> None:
+    with connect(path) as conn:
+        row = conn.execute("SELECT screenshot FROM entries WHERE id = ?", (int(entry_id),)).fetchone()
+        conn.execute("UPDATE entries SET screenshot = '' WHERE id = ?", (int(entry_id),))
+    if row and row[0]:
+        screenshot_path(row[0], path).unlink(missing_ok=True)
