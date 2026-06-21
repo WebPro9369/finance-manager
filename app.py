@@ -8,6 +8,7 @@ page = st.navigation(
     [
         st.Page("views/finances.py", title="Finances", icon=":material/account_balance_wallet:", default=True),
         st.Page("views/users.py", title="Users", icon=":material/group:"),
+        st.Page("views/teams.py", title="Teams", icon=":material/groups:"),
     ],
     position="top",
 )
