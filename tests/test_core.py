@@ -54,10 +54,16 @@ def test_old_database_with_balance_column_is_migrated(tmp_path):
     assert list(db.load_entries(path)["balance"]) == [70, 50]
 
 
-@pytest.mark.parametrize("cycle", ["13/2026", "1/2026", "2026-12", ""])
+@pytest.mark.parametrize("cycle", ["13/2026", "1/2026", "2026-12"])
 def test_bad_cycle_rejected(path, cycle):
     with pytest.raises(ValueError, match="MM/YYYY"):
         db.add_entry(entry(cycle=cycle), path)
+
+
+@pytest.mark.parametrize("cycle", ["", "  ", None, float("nan")])
+def test_empty_cycle_uses_month_of_date(path, cycle):
+    db.add_entry(entry(cycle=cycle, date=date(2027, 1, 9)), path)
+    assert db.load_entries(path)["cycle"].tolist() == ["01/2027"]
 
 
 def test_name_required_and_amounts_non_negative(path):

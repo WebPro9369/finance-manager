@@ -81,16 +81,18 @@ def cycle_sort_key(cycle: str) -> tuple[int, int]:
 
 def _clean(entry: dict) -> dict:
     """Validate and normalise one entry. Raises ValueError with a readable message."""
-    cycle = str(entry.get("cycle") or "").strip()
-    if not valid_cycle(cycle):
-        raise ValueError(f"Cycle must be MM/YYYY (e.g. 12/2026), got {cycle!r}")
-    name = str(entry.get("name") or "").strip()
+    name = "" if _blank(entry.get("name")) else str(entry["name"]).strip()
     if not name:
         raise ValueError("Name is required")
     d = entry.get("date")
-    if d is None or pd.isna(d):
+    if _blank(d):
         raise ValueError("Date is required")
-    d = pd.Timestamp(d).date().isoformat()
+    d = pd.Timestamp(d).date()
+    # An empty cycle means the month of the entry's date.
+    cycle = cycle_of(d) if _blank(entry.get("cycle")) else str(entry["cycle"]).strip()
+    if not valid_cycle(cycle):
+        raise ValueError(f"Cycle must be MM/YYYY (e.g. 12/2026), got {cycle!r}")
+    d = d.isoformat()
 
     def money(key: str) -> float:
         v = entry.get(key)
