@@ -11,6 +11,8 @@ def path(tmp_path):
     p = tmp_path / "test.db"
     for name in ["An", "Binh", "Chi"]:
         db.add_user(name, p)
+    for content in ["Salary", "Rent", "Food", "Refund", "Bonus"]:
+        db.add_content(content, p)
     rows = [
         ("12/2026", "An", "Salary", 1000, 0),
         ("12/2026", "An", "salary ", 200, 0),  # same content, different spelling

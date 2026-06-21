@@ -15,7 +15,7 @@ def path(tmp_path):
 
 
 def entry(**kw):
-    base = dict(cycle="12/2026", date=date(2026, 12, 1), name="An", content="x", income=0, outcome=0)
+    base = dict(cycle="12/2026", date=date(2026, 12, 1), name="An", content="", income=0, outcome=0)
     return {**base, **kw}
 
 
@@ -211,3 +211,46 @@ def test_save_teams_rename_add_remove(path):
     users = db.load_users(path)
     assert users["name"].tolist() == ["An", "Binh"]  # removing a team keeps its members
     assert users["team"].isna().all()
+
+
+def test_content_must_be_in_the_contents_list(path):
+    db.add_content("Salary", path)
+    db.add_entry(entry(content=" salary "), path)  # spelling comes from the list
+    db.add_entry(entry(content=""), path)  # content is optional
+    assert db.load_entries(path)["content"].tolist() == ["Salary", ""]
+    with pytest.raises(ValueError, match="contents list"):
+        db.add_entry(entry(content="Lottery"), path)
+
+
+def test_save_contents_rename_add_remove(path):
+    db.add_content("Salary", path)
+    db.add_content("Rent", path)
+    db.add_entry(entry(content="Salary"), path)
+    c = db.load_contents(path).set_index("name")["id"].to_dict()
+
+    with pytest.raises(ValueError, match="cannot be removed"):
+        db.save_contents([c["Salary"]], {}, ["Food"], path)
+    with pytest.raises(ValueError, match="already exists"):
+        db.save_contents([], {c["Rent"]: "salary"}, [], path)
+    assert db.list_contents(path) == ["Rent", "Salary"]  # failed batches changed nothing
+
+    db.save_contents(removed=[c["Rent"]], renamed={c["Salary"]: "Wages"}, added=["Food"], path=path)
+    assert db.list_contents(path) == ["Food", "Wages"]
+    assert db.load_entries(path)["content"].tolist() == ["Wages"]  # entries follow the rename
+
+
+def test_contents_from_existing_entries_are_kept(tmp_path):
+    import sqlite3
+
+    p = tmp_path / "old.db"
+    conn = sqlite3.connect(p)
+    conn.executescript(
+        "CREATE TABLE entries (id INTEGER PRIMARY KEY AUTOINCREMENT, cycle TEXT NOT NULL,"
+        " date TEXT NOT NULL, name TEXT NOT NULL, content TEXT NOT NULL DEFAULT '',"
+        " income REAL NOT NULL DEFAULT 0, outcome REAL NOT NULL DEFAULT 0,"
+        " extra TEXT NOT NULL DEFAULT '');"
+        "INSERT INTO entries (cycle, date, name, content) VALUES"
+        " ('12/2026', '2026-12-01', 'Dung', 'Rent'), ('12/2026', '2026-12-02', 'Dung', '');"
+    )
+    conn.close()
+    assert db.list_contents(p) == ["Rent"]
