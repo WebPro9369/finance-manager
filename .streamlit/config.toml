@@ -2,3 +2,14 @@
 # Pick up code changes straight away instead of showing a "File change — Rerun" bar
 # while the page keeps running the old code.
 runOnSave = true
+
+# One calm accent for buttons, selected options, filter tags and focus rings. It is set
+# for the light and the dark look separately so the app keeps following the computer's
+# light/dark setting (a plain [theme] section would pin it to light).
+[theme.light]
+primaryColor = "#3D7DD8"
+baseRadius = "0.5rem"
+
+[theme.dark]
+primaryColor = "#3D7DD8"
+baseRadius = "0.5rem"

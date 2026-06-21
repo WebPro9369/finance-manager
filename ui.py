@@ -5,16 +5,60 @@ from __future__ import annotations
 import base64
 import io
 
+import pandas as pd
 import streamlit as st
 from PIL import Image
 
+import access
+import auth
 import db
+import summary
 
 MONEY = dict(format="localized")
+# Dates are shown month first everywhere: in grids, captions and the CSV export.
+DATE_FORMAT = "MM/DD/YYYY"  # for st.column_config.DateColumn
+DATE_STRF = "%m/%d/%Y"  # the same, for strftime
 LEDGER_COLUMNS = db.COLUMNS[:-1] + ["balance", "extra"]
 
 
 # st.dataframe cannot merge cells, so the summary tables are drawn as plain HTML with this style.
+# Styles shared by every page; app.py puts them on the page once.
+APP_STYLE = """
+<style>
+/* The dropdown that opens in a table cell (Name, Content, Cycle, Role, Team). */
+#portal .click-outside-ignore[class*="-menu"] {
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  border-radius: 0.6rem;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  padding: 0.3rem;
+  margin-top: 0.3rem;
+  min-width: 11rem;
+  overflow: hidden;
+}
+#portal [role="listbox"] { padding: 0; max-height: 19rem; }
+#portal [role="option"] {
+  border-radius: 0.4rem;
+  padding: 0.42rem 0.7rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  cursor: pointer;
+}
+/* The first, empty choice clears the cell. */
+#portal [role="option"]:empty::before { content: "— none —"; opacity: 0.55; }
+/* The cell being edited. */
+#portal .glide-select [class*="-control"] { border-radius: 0.4rem; }
+
+/* Dropdowns of the ordinary pick boxes and filters. */
+[data-baseweb="popover"] [role="listbox"] { padding: 0.3rem; }
+[data-baseweb="popover"] [role="option"] { border-radius: 0.4rem; margin: 1px 0; }
+[data-baseweb="popover"] > div { border-radius: 0.6rem; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35); }
+
+/* Chosen values in a multi-pick box: a soft chip, not a solid block. */
+[data-baseweb="tag"] { border-radius: 0.4rem; font-weight: 500; }
+[data-baseweb="tag"] > span:first-child { max-width: none; }
+</style>
+"""
+
 TABLE_STYLE = """
 <style>
 .summary-wrap { overflow-x: auto; }
@@ -31,6 +75,45 @@ TABLE_STYLE = """
 .summary tr.first td { border-top-width: 2px; }
 </style>
 """
+
+
+def require_admin() -> None:
+    """Stop the page unless an admin is logged in. The first line of every admin-only page."""
+    if not access.is_admin(auth.account()):
+        st.error("Only an admin can open this page.")
+        st.stop()
+
+
+def team_filter(entries: pd.DataFrame, container=st) -> tuple[pd.DataFrame, list[str], str]:
+    """Draw the team picker; returns the chosen team's entries, user names, and the choice.
+
+    Only an admin gets to pick. A team manager is held to their own team.
+    """
+    users = db.load_users()
+    account = auth.account()
+    if not access.is_admin(account):
+        if not access.manages_team(account):
+            st.error("This page is for admins and team managers.")
+            st.stop()
+        names = access.visible_names(account, users)
+        container.markdown(f"**Team {account['team']}**")
+        return entries[entries["name"].isin(names)], names, account["team"]
+    choices = summary.team_choices(users)
+    team = container.selectbox(
+        "Team",
+        choices,
+        width=220,
+        disabled=len(choices) == 1,
+        help="Limit the table to one team's members. Teams are set on the Users page."
+        if len(choices) > 1
+        else "No user is in a team yet. Put users in teams on the Users page.",
+    )
+    return (*summary.for_team(entries, users, team), team)
+
+
+def blank_zeros(table: pd.DataFrame, columns=("income", "outcome")) -> pd.DataFrame:
+    """A copy of the table for showing, in which an amount of 0 is an empty cell."""
+    return table.assign(**{c: table[c].where(table[c] != 0) for c in columns})
 
 
 def fmt(value: float) -> str:
