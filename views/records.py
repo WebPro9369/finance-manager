@@ -7,7 +7,7 @@ import streamlit as st
 import access
 import auth
 import db
-from ui import DATE_FORMAT, DATE_STRF, MONEY, blank_zeros, fmt, screenshot_preview
+from ui import DATE_FORMAT, DATE_STRF, MONEY, blank_zeros, fmt, merge_repeats, screenshot_preview
 
 account = auth.account()
 users = db.load_users()
@@ -51,7 +51,7 @@ if entries.empty:
 COLUMNS = ["cycle", "date", "name", "content", "income", "outcome", "extra"]
 has_screenshots = view["preview"].notna().any()
 st.dataframe(
-    blank_zeros(view),
+    merge_repeats(blank_zeros(view)),
     hide_index=True,
     width="stretch",
     row_height=64 if has_screenshots else None,

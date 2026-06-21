@@ -116,6 +116,26 @@ def blank_zeros(table: pd.DataFrame, columns=("income", "outcome")) -> pd.DataFr
     return table.assign(**{c: table[c].where(table[c] != 0) for c in columns})
 
 
+MERGED = ["cycle", "date", "content"]
+
+
+def repeats(table: pd.DataFrame) -> pd.Series:
+    """Marks the rows whose cycle, date and content all repeat those of the row above."""
+    if table.empty:
+        return pd.Series(False, index=table.index)
+    same = table[MERGED].eq(table[MERGED].shift()).all(axis=1)
+    same.iloc[0] = False
+    return same
+
+
+def merge_repeats(table: pd.DataFrame) -> pd.DataFrame:
+    """A copy for showing in which those cells are left empty, so a run of rows with the
+    same cycle, date and content reads as one merged cell, as in a spreadsheet."""
+    table = table.copy()
+    table.loc[repeats(table), MERGED] = None
+    return table
+
+
 def fmt(value: float) -> str:
     return f"{value:,.2f}".removesuffix(".00")
 
