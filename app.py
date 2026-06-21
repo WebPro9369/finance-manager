@@ -7,6 +7,7 @@ st.set_page_config(page_title="Finance Manager", page_icon="💰", layout="wide"
 page = st.navigation(
     [
         st.Page("views/finances.py", title="Finances", icon=":material/account_balance_wallet:", default=True),
+        st.Page("views/summary.py", title="Summary", icon=":material/table_chart:"),
         st.Page("views/users.py", title="Users", icon=":material/group:"),
         st.Page("views/teams.py", title="Teams", icon=":material/groups:"),
     ],
