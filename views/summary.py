@@ -9,24 +9,7 @@ import streamlit as st
 
 import db
 import summary
-from ui import fmt
-
-# st.dataframe cannot merge cells, so this table is drawn as plain HTML.
-STYLE = """
-<style>
-.summary-wrap { overflow-x: auto; }
-.summary { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-.summary th, .summary td { border: 1px solid rgba(128, 128, 128, 0.35); padding: 0.45rem 0.75rem; }
-.summary thead th { background: rgba(128, 128, 128, 0.14); text-align: right; font-weight: 600; }
-.summary thead th.label { text-align: left; }
-.summary td.name { font-weight: 600; vertical-align: middle; white-space: nowrap; }
-.summary td.metric { white-space: nowrap; opacity: 0.8; }
-.summary td.amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.summary td.total, .summary th.total { font-weight: 700; background: rgba(128, 128, 128, 0.08); }
-.summary tr.first td { border-top-width: 2px; }
-</style>
-"""
-
+from ui import TABLE_STYLE, fmt
 
 def summary_html(table: pd.DataFrame) -> str:
     """The summary as an HTML table, each name spanning its three rows."""
@@ -47,7 +30,7 @@ def summary_html(table: pd.DataFrame) -> str:
             cells = f'<td class="name{total_row}" rowspan="{span}">{escape(str(name))}</td>' + cells
         body.append(f'<tr class="{'first' if first else ''}">{cells}</tr>')
     return (
-        f'{STYLE}<div class="summary-wrap"><table class="summary"><thead><tr>'
+        f'{TABLE_STYLE}<div class="summary-wrap"><table class="summary"><thead><tr>'
         f'<th class="label">Name</th><th class="label"></th>{head}</tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></div>"
     )
