@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS teams (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE
 );
+CREATE TABLE IF NOT EXISTS contents (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
 CREATE TABLE IF NOT EXISTS users (
     id       INTEGER PRIMARY KEY AUTOINCREMENT,
     name     TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -59,6 +63,11 @@ def connect(path: Path | str | None = None):
             conn.execute("ALTER TABLE users ADD COLUMN team_id INTEGER REFERENCES teams(id)")
         # Entries made before the users list existed: keep their names pickable.
         conn.execute("INSERT OR IGNORE INTO users (name) SELECT DISTINCT name FROM entries")
+        # Likewise for contents typed freely before the contents list existed.
+        conn.execute(
+            "INSERT OR IGNORE INTO contents (name)"
+            " SELECT DISTINCT TRIM(content) FROM entries WHERE TRIM(content) <> ''"
+        )
         yield conn
         conn.commit()
     finally:
@@ -132,6 +141,83 @@ def _unique_name(value, what: str) -> str:
     if _blank(value):
         raise ValueError(f"{what} name is required")
     return str(value).strip()
+
+
+# ---------------------------------------------------------------- contents
+
+
+def _content_name(conn: sqlite3.Connection, content: str) -> str:
+    """The content as spelled in the contents list; empty stays empty."""
+    if not content:
+        return ""
+    row = conn.execute("SELECT name FROM contents WHERE name = ?", (content,)).fetchone()
+    if not row:
+        raise ValueError(f"{content!r} is not in the contents list. Add it under Contents first.")
+    return row[0]
+
+
+def list_contents(path: Path | str | None = None) -> list[str]:
+    return load_contents(path)["name"].tolist()
+
+
+def load_contents(path: Path | str | None = None) -> pd.DataFrame:
+    """Contents sorted by name."""
+    with connect(path) as conn:
+        return pd.read_sql_query(
+            "SELECT id, name FROM contents ORDER BY name COLLATE NOCASE", conn
+        )
+
+
+def _add_content(conn: sqlite3.Connection, name) -> None:
+    name = _unique_name(name, "Content")
+    try:
+        conn.execute("INSERT INTO contents (name) VALUES (?)", (name,))
+    except sqlite3.IntegrityError:
+        raise ValueError(f"Content {name!r} already exists") from None
+
+
+def add_content(name: str, path: Path | str | None = None) -> None:
+    with connect(path) as conn:
+        _add_content(conn, name)
+
+
+def save_contents(
+    removed: list[int],
+    renamed: dict[int, str],
+    added: list[str],
+    path: Path | str | None = None,
+) -> None:
+    """Apply a batch of content changes by content id. If any one is invalid, none are applied.
+
+    A content still used by ledger entries cannot be removed. On a rename the
+    entries using it follow the new name.
+    """
+    with connect(path) as conn:
+        for content_id in removed:
+            (name,) = conn.execute(
+                "SELECT name FROM contents WHERE id = ?", (int(content_id),)
+            ).fetchone()
+            (count,) = conn.execute(
+                "SELECT COUNT(*) FROM entries WHERE content = ?", (name,)
+            ).fetchone()
+            if count:
+                raise ValueError(
+                    f"{name!r} is used by {count} ledger entr{'y' if count == 1 else 'ies'}, so "
+                    "cannot be removed. Delete or change those entries first."
+                )
+            conn.execute("DELETE FROM contents WHERE id = ?", (int(content_id),))
+        for content_id, name in renamed.items():
+            name = _unique_name(name, "Content")
+            (old,) = conn.execute(
+                "SELECT name FROM contents WHERE id = ?", (int(content_id),)
+            ).fetchone()
+            try:
+                conn.execute("UPDATE contents SET name = ? WHERE id = ?", (name, int(content_id)))
+            except sqlite3.IntegrityError:
+                raise ValueError(f"Content {name!r} already exists") from None
+            conn.execute("UPDATE entries SET content = ? WHERE content = ?", (name, old))
+        for name in added:
+            _add_content(conn, name)
 
 
 # ---------------------------------------------------------------- teams
@@ -302,6 +388,7 @@ def add_entry(entry: dict, path: Path | str | None = None) -> int:
     e = _clean(entry)
     with connect(path) as conn:
         e["name"] = _user_name(conn, e["name"])
+        e["content"] = _content_name(conn, e["content"])
         cur = conn.execute(
             f"INSERT INTO entries ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})",
             [e[c] for c in COLUMNS],
@@ -313,6 +400,7 @@ def update_entry(entry_id: int, entry: dict, path: Path | str | None = None) -> 
     e = _clean(entry)
     with connect(path) as conn:
         e["name"] = _user_name(conn, e["name"])
+        e["content"] = _content_name(conn, e["content"])
         conn.execute(
             f"UPDATE entries SET {', '.join(f'{c} = ?' for c in COLUMNS)} WHERE id = ?",
             [e[c] for c in COLUMNS] + [int(entry_id)],
