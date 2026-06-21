@@ -11,10 +11,10 @@ TOTAL = "Total"
 
 
 def by_person_and_cycle(entries: pd.DataFrame, users: list[str]) -> pd.DataFrame:
-    """One row per user; columns grouped by cycle, each with Income, Outcome and Net.
+    """Three rows per user (Income, Outcome, Net); one column per cycle, then Total.
 
-    Cycles run oldest to newest and are followed by a Total group. Users without
-    entries in a cycle get zeros. Net is income - outcome.
+    Cycles run oldest to newest. Users without entries in a cycle get zeros.
+    Net is income - outcome.
     """
     data = pd.DataFrame(
         {
@@ -28,12 +28,12 @@ def by_person_and_cycle(entries: pd.DataFrame, users: list[str]) -> pd.DataFrame
     cycles = sorted(data["cycle"].unique(), key=cycle_sort_key)
     names = list(users) + sorted(set(data["name"]) - set(users))
 
-    per_cycle = data.groupby(["name", "cycle"])[METRICS].sum().unstack("cycle").swaplevel(axis=1)
-    per_cycle = per_cycle.reindex(columns=pd.MultiIndex.from_product([cycles, METRICS]))
-    total = data.groupby("name")[METRICS].sum()
-    total.columns = pd.MultiIndex.from_product([[TOTAL], METRICS])
-
-    out = pd.concat([per_cycle, total], axis=1).reindex(names).fillna(0.0)
-    out.index.name = "Name"
-    out.columns.names = ["Cycle", None]
+    long = data.melt(id_vars=["name", "cycle"], value_vars=METRICS, var_name="metric")
+    out = long.pivot_table(
+        index=["name", "metric"], columns="cycle", values="value", aggfunc="sum", fill_value=0.0
+    )
+    rows = pd.MultiIndex.from_product([names, METRICS], names=["Name", "Value"])
+    out = out.reindex(index=rows, columns=cycles).fillna(0.0)
+    out[TOTAL] = out.sum(axis=1)
+    out.columns.name = None
     return out
