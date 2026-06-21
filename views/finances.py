@@ -73,6 +73,32 @@ export default function (component) {
 """
 screenshot_cell_click = st.components.v2.component("ledger_screenshot_click", js=CLICK_JS)
 
+# While the screenshot dialog is open, this script-only component catches Ctrl/Cmd+V
+# anywhere on the page and hands a pasted image to Python as a data URI.
+PASTE_JS = """
+export default function (component) {
+  const { setTriggerValue } = component;
+  const onPaste = (event) => {
+    const items = (event.clipboardData && event.clipboardData.items) || [];
+    const item = Array.from(items).find((i) => i.kind === "file" && i.type.startsWith("image/"));
+    if (!item) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const reader = new FileReader();
+    reader.onload = () => setTriggerValue("pasted", { image: reader.result, at: Date.now() });
+    reader.readAsDataURL(item.getAsFile());
+  };
+  if (window.__ledgerShotPaste) document.removeEventListener("paste", window.__ledgerShotPaste, true);
+  window.__ledgerShotPaste = onPaste;
+  document.addEventListener("paste", onPaste, true);
+  return () => {
+    document.removeEventListener("paste", onPaste, true);
+    if (window.__ledgerShotPaste === onPaste) window.__ledgerShotPaste = null;
+  };
+}
+"""
+screenshot_paste = st.components.v2.component("ledger_screenshot_paste", js=PASTE_JS)
+
 # ---------------------------------------------------------------- data + filters
 
 entries = db.load_entries()
@@ -200,9 +226,19 @@ def screenshot_dialog(entry_id: int) -> None:
         "Replace with another image" if current else "Pick the image that proves this entry",
         type=["png", "jpg", "jpeg", "webp", "gif"],
     )
+    st.caption("Or paste an image from the clipboard: Ctrl+V (⌘V on a Mac).")
+    pasted = screenshot_paste(on_pasted_change=lambda: None, key="shot_paste").pasted
+    image = None
     if upload is not None:
+        image = upload.getvalue()
+    elif pasted:
         try:
-            db.set_screenshot(entry_id, upload.getvalue())
+            image = base64.b64decode(pasted["image"].split(",", 1)[1])
+        except (IndexError, ValueError):
+            st.error("The pasted clipboard content is not an image.")
+    if image is not None:
+        try:
+            db.set_screenshot(entry_id, image)
         except ValueError as err:
             st.error(str(err))
         else:
