@@ -18,8 +18,11 @@ from ui import (
     DATE_FORMAT,
     DATE_STRF,
     LEDGER_COLUMNS,
+    MERGED,
     MONEY,
     blank_zeros,
+    merge_repeats,
+    repeats,
     fmt,
     screenshot_preview,
 )
@@ -171,6 +174,95 @@ export default function (component) {
 }
 """
 scroll_to_bottom = st.components.v2.component("ledger_scroll_to_bottom", js=SCROLL_JS)
+# The grid cannot span a cell over several rows, so merged cells are drawn on top of it:
+# one box per run of rows, covering their Cycle, Date and Content cells. Where the
+# columns are is read from the grid's own drawing (the vertical lines in its header),
+# so the boxes follow resized columns; they follow scrolling too. Clicks go through to
+# the cell underneath.
+MERGE_JS = """
+export default function (component) {
+  const HEADER = 36;
+  let box = null, edges = [], lastScan = 0, frame = 0, stopped = false;
+
+  const scan = (canvas) => {
+    // Vertical lines in the top of the header: pixels unlike those on both sides.
+    const ratio = canvas.width / canvas.clientWidth;
+    const context = canvas.getContext("2d");
+    const y = Math.round(4 * ratio), gap = Math.max(2, Math.round(2 * ratio));
+    let pixels;
+    try { pixels = context.getImageData(0, y, canvas.width, 1).data; } catch (e) { return []; }
+    const unlike = (a, b) =>
+      Math.abs(pixels[a * 4] - pixels[b * 4]) + Math.abs(pixels[a * 4 + 1] - pixels[b * 4 + 1]) +
+      Math.abs(pixels[a * 4 + 2] - pixels[b * 4 + 2]) > 8;
+    const found = [];
+    for (let x = gap; x < canvas.width - gap; x++) {
+      if (unlike(x, x - gap) && unlike(x, x + gap)) {
+        const at = x / ratio;
+        if (!found.length || at - found[found.length - 1] > 3) found.push(at);
+      }
+    }
+    return found;
+  };
+
+  const draw = () => {
+    if (stopped) return;
+    frame = requestAnimationFrame(draw);
+    const { groups, rowHeight, columns } = component.data;
+    const scroller = document.querySelector('[class*="st-key-ledger_"] .dvn-scroller');
+    const holder = scroller && scroller.closest('[class*="st-key-ledger_"]');
+    const canvas = holder && holder.querySelector('canvas[data-testid="data-grid-canvas"]');
+    if (!scroller || !canvas) return;
+    const parent = scroller.parentElement;
+    if (!box || !box.isConnected || box.parentElement !== parent) {
+      if (box) box.remove();
+      box = document.createElement("div");
+      box.className = "ledger-merged";
+      parent.appendChild(box);
+    }
+    const now = performance.now();
+    if (now - lastScan > 400) { edges = scan(canvas); lastScan = now; }
+    const area = canvas.getBoundingClientRect(), base = parent.getBoundingClientRect();
+    const height = scroller.clientHeight - HEADER;
+    // The colours of the page are those of the grid's cells, in light and dark mode.
+    const app = getComputedStyle(document.querySelector(".stApp"));
+    box.style.setProperty("--merged-bg", app.backgroundColor);
+    box.style.setProperty("--merged-text", app.color);
+    Object.assign(box.style, {
+      left: area.left - base.left + "px", top: area.top - base.top + HEADER + "px",
+      width: scroller.clientWidth + "px", height: Math.max(0, height) + "px",
+    });
+    // Column n lies between line n-1 and line n; the first one is the row markers.
+    const usable = edges.length >= Math.max(...columns) + 1;
+    const wanted = [];
+    if (usable) {
+      for (const group of groups) {
+        const top = group.start * rowHeight - scroller.scrollTop;
+        const bottom = top + group.rows * rowHeight;
+        const from = Math.max(top, 0), to = Math.min(bottom, height);
+        if (to - from < 4) continue;
+        columns.forEach((column, i) => wanted.push({
+          left: edges[column - 1] + 1, width: edges[column] - edges[column - 1] - 1,
+          top: from + (top >= 0 ? 1 : 0), height: to - from - 1 - (top >= 0 ? 1 : 0),
+          text: group.text[i],
+        }));
+      }
+    }
+    while (box.children.length > wanted.length) box.lastChild.remove();
+    while (box.children.length < wanted.length) box.appendChild(document.createElement("div"));
+    wanted.forEach((cell, i) => {
+      const node = box.children[i];
+      Object.assign(node.style, {
+        left: cell.left + "px", top: cell.top + "px",
+        width: cell.width + "px", height: cell.height + "px",
+      });
+      if (node.textContent !== cell.text) node.textContent = cell.text;
+    });
+  };
+  draw();
+  return () => { stopped = true; cancelAnimationFrame(frame); if (box) box.remove(); };
+}
+"""
+merged_cells = st.components.v2.component("ledger_merged_cells", js=MERGE_JS)
 TABLE_TOP = 208  # pixels taken by the navigation bar and the two rows above the table
 
 # ---------------------------------------------------------------- data + filters
@@ -201,7 +293,13 @@ ledger_columns = LEDGER_COLUMNS if admin else [c for c in LEDGER_COLUMNS if c !=
 st.html(
     """<style>
     .stMainBlockContainer {padding: 3.75rem 1.5rem 0 1.5rem;}
-    .st-key-viewport_height, .st-key-ledger_scroll {display: none;}
+    .st-key-viewport_height, .st-key-ledger_scroll, .st-key-ledger_merge {display: none;}
+    .ledger-merged {position: absolute; overflow: hidden; pointer-events: none; z-index: 1;}
+    .ledger-merged > div {
+        position: absolute; display: flex; align-items: center; box-sizing: border-box;
+        padding: 0 8px; overflow: hidden; white-space: nowrap; font-size: 0.875rem;
+        background: var(--merged-bg); color: var(--merged-text);
+    }
     .st-key-ledger_bar h3 {padding: 0;}
     /* The table's own hover toolbar sits inside its top-right corner, not over the filters. */
     .stMainBlockContainer [data-testid="stElementToolbar"] {top: 0.2rem; right: 1rem;}
@@ -267,6 +365,9 @@ view_key = f"{st.session_state.get('ledger_no', 0)}_{zlib.crc32(repr(chosen).enc
 HELP = (
     "Type a new entry in the empty bottom row, double-click a cell to change it, or tick a "
     "row and press the bin icon to delete it.\n\n"
+    "Rows that follow each other with the same cycle, date and content show those three "
+    "only once, like a merged cell. An empty cell there means the same as above; type in "
+    "it to give that row its own value.\n\n"
     "Changes are saved by themselves. A new row is saved once it has a content and an "
     "income or outcome; if something is missing or wrong, a note at the top right says "
     "what. Deleting rows asks you to confirm with the Delete button.\n\n"
@@ -316,7 +417,9 @@ if admin and not people:
     st.page_link("views/users.py", label="Go to Users", icon=":material/group:")
 
 edited = st.data_editor(
-    blank_zeros(view),  # an amount of 0 is shown as an empty cell
+    # An amount of 0 is shown as an empty cell, and so are a cycle, date and content
+    # that repeat the row above, which makes them read as one merged cell.
+    merge_repeats(blank_zeros(view)),
     key=f"ledger_{view_key}",
     hide_index=True,
     width="stretch",
@@ -340,7 +443,7 @@ edited = st.data_editor(
             else f"Set by the admin. New entries go in {active_cycle}.",
         ),
         "date": st.column_config.DateColumn(
-            "Date", format=DATE_FORMAT, required=True, default=date.today()
+            "Date", format=DATE_FORMAT, default=date.today()
         ),
         "name": st.column_config.SelectboxColumn("Name", options=people),
         "content": st.column_config.SelectboxColumn(
@@ -370,6 +473,7 @@ scroll_to_bottom(
 def pending_changes(edited: pd.DataFrame) -> tuple[list[dict], dict[int, dict], list[int]]:
     """What the grid holds that is not saved yet: new rows, changed rows by id, deleted ids."""
     original = view.set_index("id")
+    merged = dict(zip(view["id"].astype(int), repeats(view)))
     kept_ids = set(edited["id"].dropna().astype(int))
     deleted = [i for i in original.index if i not in kept_ids]
     added, updated = [], {}
@@ -381,12 +485,54 @@ def pending_changes(edited: pd.DataFrame) -> tuple[list[dict], dict[int, dict], 
             added.append(row)
             continue
         before = original.loc[int(row["id"])]
+        if merged[int(row["id"])]:
+            # These cells were shown empty because they repeat the row above. Still
+            # empty means untouched, so the row keeps its own saved values.
+            for column in MERGED:
+                if pd.isna(row[column]):
+                    row[column] = before[column]
         if any(
             not (pd.isna(row[c]) and pd.isna(before[c])) and row[c] != before[c]
             for c in db.COLUMNS
         ):
             updated[int(row["id"])] = row
     return added, updated, deleted
+
+
+def merged_groups(edited: pd.DataFrame) -> list[dict]:
+    """Runs of rows, as the grid holds them now, with the same cycle, date and content."""
+    original = view.set_index("id")
+    merged = dict(zip(view["id"].astype(int), repeats(view)))
+    keys = []
+    for row in edited.to_dict("records"):
+        if not pd.isna(row["id"]) and merged[int(row["id"])]:
+            # A cell shown empty because it repeats the row above holds the saved value.
+            before = original.loc[int(row["id"])]
+            row = {**row, **{c: before[c] for c in MERGED if pd.isna(row[c])}}
+        values = [row[c] for c in MERGED]
+        keys.append(
+            None
+            if any(pd.isna(v) or v == "" for v in values)
+            else (row["cycle"], pd.Timestamp(row["date"]).strftime(DATE_STRF), row["content"])
+        )
+    groups, start = [], 0
+    for i in range(1, len(keys) + 1):
+        if i == len(keys) or keys[i] != keys[start] or keys[start] is None:
+            if i - start > 1:
+                groups.append({"start": start, "rows": i - start, "text": list(keys[start])})
+            start = i
+    return groups
+
+
+merged_cells(
+    data={
+        "groups": merged_groups(edited),
+        "rowHeight": 64 if has_screenshots else 35,
+        # Where Cycle, Date and Content are among the grid's columns; 0 is the row markers.
+        "columns": [1 + ledger_columns.index(c) for c in MERGED],
+    },
+    key="ledger_merge",
+)
 
 
 def reset_ledger() -> None:
