@@ -45,7 +45,7 @@ def fmt(value: float) -> str:
 
 entries = db.load_entries()
 cycles = sorted(entries["cycle"].unique(), key=db.cycle_sort_key, reverse=True)
-people = sorted(entries["name"].unique())
+people = db.list_users()
 
 with st.sidebar:
     st.header("Filters")
@@ -80,8 +80,8 @@ m4.metric(
     help="Total income − total outcome across all entries (ignores filters).",
 )
 
-tab_add, tab_ledger, tab_cycle, tab_person, tab_daily = st.tabs(
-    ["➕ Add entry", "Ledger", "By cycle", "By person", "Daily"]
+tab_add, tab_ledger, tab_cycle, tab_person, tab_daily, tab_users = st.tabs(
+    ["➕ Add entry", "Ledger", "By cycle", "By person", "Daily", "Users"]
 )
 
 # ---------------------------------------------------------------- add entry
@@ -91,6 +91,9 @@ with tab_add:
     # while a failed save keeps what was typed.
     form_no = st.session_state.setdefault("form_no", 0)
     today = date.today()
+
+    if not people:
+        st.info("There are no users yet. Add one in the **Users** tab, then pick them here.")
 
     with st.form(f"add_{form_no}"):
         c1, c2, c3 = st.columns(3)
@@ -104,8 +107,8 @@ with tab_add:
             "Name",
             people,
             index=None,
-            accept_new_options=True,
-            placeholder="Pick or type a new name",
+            placeholder="Pick a user" if people else "No users yet",
+            disabled=not people,
         )
         content = st.text_input("Content")
         c4, c5 = st.columns(2)
@@ -154,7 +157,7 @@ with tab_ledger:
                 "Cycle", required=True, validate=r"^(0[1-9]|1[0-2])/\d{4}$"
             ),
             "date": st.column_config.DateColumn("Date", format="DD/MM/YYYY", required=True),
-            "name": st.column_config.TextColumn("Name", required=True),
+            "name": st.column_config.SelectboxColumn("Name", options=people, required=True),
             "content": st.column_config.TextColumn("Content"),
             "income": st.column_config.NumberColumn("Income", min_value=0.0, **MONEY),
             "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, **MONEY),
@@ -219,3 +222,56 @@ with tab_person:
 with tab_daily:
     st.caption("Totals per day. Closing balance is the balance after the day's last entry.")
     show_table(reports.by_date(view))
+
+# ---------------------------------------------------------------- users
+
+
+def run_user_action(action, *args, done: str) -> None:
+    try:
+        action(*args)
+    except ValueError as err:
+        st.error(str(err))
+    else:
+        st.session_state["users_no"] = st.session_state.get("users_no", 0) + 1
+        st.toast(done)
+        st.rerun()
+
+
+with tab_users:
+    st.caption("The people you can pick in the Name field.")
+    users_no = st.session_state.get("users_no", 0)  # fresh inputs after each change
+    counts = entries["name"].value_counts()
+    show_table(pd.DataFrame({"name": people, "entries": [int(counts.get(p, 0)) for p in people]}))
+
+    col_add, col_rename, col_remove = st.columns(3)
+
+    with col_add.form(f"user_add_{users_no}"):
+        st.subheader("Add")
+        new_user = st.text_input("Name")
+        if st.form_submit_button("Add user", type="primary"):
+            run_user_action(db.add_user, new_user, done="User added")
+
+    with col_rename.form(f"user_rename_{users_no}"):
+        st.subheader("Rename")
+        target = st.selectbox("User", people, index=None, placeholder="Pick a user")
+        renamed = st.text_input("New name", help="Their existing entries follow the new name.")
+        if st.form_submit_button("Rename user", disabled=not people):
+            if target is None:
+                st.error("Pick a user to rename")
+            else:
+                run_user_action(db.rename_user, target, renamed, done="User renamed")
+
+    with col_remove.form(f"user_remove_{users_no}"):
+        st.subheader("Remove")
+        doomed = st.selectbox(
+            "User",
+            people,
+            index=None,
+            placeholder="Pick a user",
+            help="Only users without ledger entries can be removed.",
+        )
+        if st.form_submit_button("Remove user", disabled=not people):
+            if doomed is None:
+                st.error("Pick a user to remove")
+            else:
+                run_user_action(db.delete_user, doomed, done="User removed")
