@@ -10,8 +10,8 @@ from ui import fmt
 
 st.title("Summary")
 st.caption(
-    "Totals for each person, per calc cycle, with all cycles added up at the end. "
-    "Net is income − outcome."
+    "Income, outcome and net for each person, one column per calc cycle, with all cycles "
+    "added up at the end. Net is income − outcome."
 )
 
 entries = db.load_entries()
@@ -23,5 +23,14 @@ if not users:
 elif entries.empty:
     st.info("There are no entries yet. Add some in the ledger on the Finances page.")
 else:
-    table = summary.by_person_and_cycle(entries, users)
-    st.dataframe(table.style.format(fmt), width="stretch")
+    table = summary.by_person_and_cycle(entries, users).reset_index()
+    amounts = [c for c in table.columns if c not in ("Name", "Value")]
+    # Show each name once, on the first of its three rows, like a merged cell.
+    table["Name"] = table["Name"].where(table["Value"] == summary.METRICS[0], "")
+    st.dataframe(
+        table.style.format(fmt, subset=amounts),
+        hide_index=True,
+        width="stretch",
+        height="content",
+        column_config={"Value": st.column_config.TextColumn("")},
+    )
