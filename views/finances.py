@@ -3,13 +3,32 @@
 from __future__ import annotations
 
 import base64
+import zlib
 from datetime import date
 
 import pandas as pd
 import streamlit as st
 
+import access
+import auth
 import db
-from ui import LEDGER_COLUMNS, MONEY, fmt, screenshot_preview
+import excel_import
+import filters
+from ui import (
+    DATE_FORMAT,
+    DATE_STRF,
+    LEDGER_COLUMNS,
+    MONEY,
+    blank_zeros,
+    fmt,
+    screenshot_preview,
+)
+
+account = auth.account()
+admin = access.is_admin(account)
+if not access.can_edit_ledger(account):
+    st.error("Only an admin or a team manager can open this page.")
+    st.stop()
 
 SCREENSHOT_COLUMN = "Screenshot"
 
@@ -99,86 +118,236 @@ export default function (component) {
 """
 screenshot_paste = st.components.v2.component("ledger_screenshot_paste", js=PASTE_JS)
 
+# Reports the height of the browser window, again whenever it is resized.
+VIEWPORT_JS = """
+export default function (component) {
+  const { setStateValue } = component;
+  let last = 0, timer = null;
+  const report = () => {
+    const height = window.innerHeight;
+    if (Math.abs(height - last) < 8) return;
+    last = height;
+    setStateValue("height", height);
+  };
+  const onResize = () => { clearTimeout(timer); timer = setTimeout(report, 200); };
+  report();
+  window.addEventListener("resize", onResize);
+  return () => { clearTimeout(timer); window.removeEventListener("resize", onResize); };
+}
+"""
+viewport_height = st.components.v2.component("ledger_viewport_height", js=VIEWPORT_JS)
+
+# Scrolls the table to its last row, where the newest entry is, each time a different
+# table is shown: on opening the page, after saving, after changing a filter.
+SCROLL_JS = """
+export default function (component) {
+  const { key, keep } = component.data;
+  let ticks = 0;
+  const remember = (event) => { window.__ledgerScrollTop = event.target.scrollTop; };
+  // The mark is kept on the table itself, not on the page: coming back from another
+  // page builds a new table, which has no mark yet and so is scrolled again.
+  const timer = setInterval(() => {
+    const scroller = document.querySelector('[class*="st-key-ledger_"] .dvn-scroller');
+    if (scroller && scroller.dataset.scrolledFor !== key) {
+      if (scroller.scrollHeight > scroller.clientHeight) {
+        // After an edit saved itself the table is rebuilt: put it back where it was.
+        const wanted = keep && window.__ledgerScrollTop != null
+          ? window.__ledgerScrollTop : scroller.scrollHeight;
+        scroller.scrollTop = wanted;
+      }
+      // A few passes, because the table grows as its rows are drawn.
+      const passes = Number(scroller.dataset.scrollPasses || 0) + 1;
+      scroller.dataset.scrollPasses = passes;
+      if (passes >= 4) {
+        scroller.dataset.scrolledFor = key;
+        delete scroller.dataset.scrollPasses;
+        window.__ledgerScrollTop = scroller.scrollTop;
+        scroller.addEventListener("scroll", remember, { passive: true });
+      }
+    }
+    if (++ticks >= 30) clearInterval(timer);
+  }, 150);
+  return () => clearInterval(timer);
+}
+"""
+scroll_to_bottom = st.components.v2.component("ledger_scroll_to_bottom", js=SCROLL_JS)
+TABLE_TOP = 208  # pixels taken by the navigation bar and the two rows above the table
+
 # ---------------------------------------------------------------- data + filters
 
-entries = db.load_entries()
+# An admin works on the whole ledger, a team manager on their team's part of it.
+# Everything below uses this already-limited set.
+users = db.load_users()
+entries = access.visible_entries(account, db.load_entries(), users)
 cycles = sorted(entries["cycle"].unique(), key=db.cycle_sort_key, reverse=True)
-people = db.list_users()
+people = access.visible_names(account, users)
+if people is None:
+    people = users["name"].tolist()
 contents = db.list_contents()
+# The admin sets the active cycle. A manager works only in it: their new records go in
+# it and every other cycle is read-only for them. The admin's new records go in it or
+# the one after.
+new_cycles = db.new_entry_cycles()
+active_cycle = new_cycles[0]
+cycle_choices = new_cycles if admin else [active_cycle]
+# The running balance covers everyone's money, so only an admin sees it.
+ledger_columns = LEDGER_COLUMNS if admin else [c for c in LEDGER_COLUMNS if c != "balance"]
 
-with st.sidebar:
-    st.header("Filters")
-    sel_cycles = st.multiselect("Calc cycle", cycles, placeholder="All cycles")
-    sel_people = st.multiselect("Name", people, placeholder="Everyone")
-    search = st.text_input("Search content / extra")
+# ---------------------------------------------------------------- header + filters
 
-view = entries
-if sel_cycles:
-    view = view[view["cycle"].isin(sel_cycles)]
-if sel_people:
-    view = view[view["name"].isin(sel_people)]
-if search:
-    hit = view["content"].str.contains(search, case=False, regex=False) | view[
-        "extra"
-    ].str.contains(search, case=False, regex=False)
-    view = view[hit]
-view = view.reset_index(drop=True)
+# The table is the page. Above it are one slim row with the title, the buttons and the
+# totals, and one row with a filter for each column and the sort order; the table takes
+# all the height that is left.
+st.html(
+    """<style>
+    .stMainBlockContainer {padding: 3.75rem 1.5rem 0 1.5rem;}
+    .st-key-viewport_height, .st-key-ledger_scroll {display: none;}
+    .st-key-ledger_bar h3 {padding: 0;}
+    /* The table's own hover toolbar sits inside its top-right corner, not over the filters. */
+    .stMainBlockContainer [data-testid="stElementToolbar"] {top: 0.2rem; right: 1rem;}
+    .st-key-ledger_bar p {margin: 0;}
+    </style>"""
+)
+
+with st.container(key="ledger_bar"):
+    title_col, save_col, import_col, export_col, totals_col = st.columns(
+        [3, 1.6, 1.9, 1.7, 5], vertical_alignment="center"
+    )
+
+f_cycle, f_date, f_name, f_content, f_income, f_outcome, f_extra, f_sort = st.columns(
+    [1.6, 2, 1.3, 1.4, 1, 1, 1.2, 1.6]
+)
+hidden = dict(label_visibility="collapsed")
+# Only the active cycle is shown until another is picked. The key holds the active
+# cycle, so the filter follows it when the admin moves on to the next one.
+sel_cycles = f_cycle.multiselect(
+    "Cycle",
+    cycles,
+    default=[active_cycle] if active_cycle in cycles else [],
+    key=f"filter_cycle_{active_cycle}",
+    placeholder="Cycle: all",
+    **hidden,
+)
+sel_dates = f_date.date_input(
+    "Date", value=(), format=DATE_FORMAT, help="One day and later, or a first and last day.", **hidden
+)
+name_choices = people + ([filters.NO_NAME] if (entries["name"] == "").any() else [])
+sel_people = f_name.multiselect("Name", name_choices, placeholder="Name: all", **hidden)
+sel_contents = f_content.multiselect(
+    "Content", sorted(entries["content"].unique()), placeholder="Content: all", **hidden
+)
+sel_income = f_income.text_input("Income", placeholder="Income", help=filters.AMOUNT_HELP, **hidden)
+sel_outcome = f_outcome.text_input(
+    "Outcome", placeholder="Outcome", help=filters.AMOUNT_HELP, **hidden
+)
+sel_extra = f_extra.text_input("Extra", placeholder="Extra contains", **hidden)
+sel_sort = f_sort.selectbox("Sort", list(filters.SORTS), **hidden)
+
+chosen = dict(
+    cycles=sel_cycles,
+    dates=tuple(sel_dates) if isinstance(sel_dates, (tuple, list)) else (sel_dates,),
+    names=sel_people,
+    contents=sel_contents,
+    income=sel_income,
+    outcome=sel_outcome,
+    extra=sel_extra,
+    sort=sel_sort,
+)
+try:
+    view = filters.apply(entries, **chosen)
+except ValueError as err:
+    st.warning(str(err))
+    view = filters.apply(entries, **{**chosen, "income": "", "outcome": ""})
 view["preview"] = view["screenshot"].map(screenshot_preview).fillna(ADD_IMAGE_HINT)
 has_screenshots = (view["screenshot"] != "").any()
+# A different selection is a different table: unsaved edits belong to the rows of the
+# old one, so the grid starts afresh.
+view_key = f"{st.session_state.get('ledger_no', 0)}_{zlib.crc32(repr(chosen).encode())}"
 
-# ---------------------------------------------------------------- header
-
-st.title("Finances")
-
-m1, m2, m3, m4 = st.columns(4)
-m1.metric("Income", fmt(view["income"].sum()))
-m2.metric("Outcome", fmt(view["outcome"].sum()))
-m3.metric("Net", fmt(view["income"].sum() - view["outcome"].sum()))
-m4.metric(
-    "Current balance",
-    fmt(entries["balance"].iloc[-1]) if len(entries) else "—",
-    help="Total income − total outcome across all entries (ignores filters).",
+HELP = (
+    "Type a new entry in the empty bottom row, double-click a cell to change it, or tick a "
+    "row and press the bin icon to delete it.\n\n"
+    "Changes are saved by themselves. A new row is saved once it has a content and an "
+    "income or outcome; if something is missing or wrong, a note at the top right says "
+    "what. Deleting rows asks you to confirm with the Delete button.\n\n"
+    + (
+        "Name and Content are picked from the Users and Contents pages. "
+        if admin
+        else "Name is one of your team's members; Content is picked from the list the admin keeps. "
+    )
+    + (
+        f"A new entry goes in the active cycle, {active_cycle}, or the one after; set the "
+        "active cycle on the Settings page. "
+        if admin
+        else f"You can add, change and delete records only in the active cycle, {active_cycle}, "
+        "which the admin sets; other cycles are read-only. "
+    )
+    + (
+        "Balance is the starting balance (set on the Settings page) plus the running total "
+        "of income − outcome.\n\n"
+        if admin
+        else "\n\n"
+    )
+    + "Click a row's Screenshot cell to pick the image that proves it; the picture then "
+    "shows in that cell.\n\n"
+    "The row above the table filters each column and sets the order. Only the active "
+    "cycle is shown until you pick other cycles or clear the Cycle filter."
 )
+
+totals = f"Income {fmt(view['income'].sum())} · Outcome {fmt(view['outcome'].sum())} · "
+if admin:
+    balance = entries["balance"].iloc[-1] if len(entries) else db.get_starting_balance()
+    totals += f"Balance {fmt(balance)}"
+else:
+    totals += f"Net {fmt(view['income'].sum() - view['outcome'].sum())}"
+
+title_col.subheader("Finances" if admin else f"Team {account['team']} records", help=HELP)
+# Holds the totals, or the note saying why the latest change is not saved yet.
+status_box = totals_col.empty()
+
+# The browser reports how tall its window is, so the table can fill what is left of it.
+window_height = viewport_height(on_height_change=lambda: None, key="viewport_height").height
+table_height = max(300, int(window_height or 800) - TABLE_TOP)
 
 # ---------------------------------------------------------------- ledger
 
-if not people:
+if admin and not people:
     st.info("There are no users yet. Add one on the Users page, then pick them in the Name column.")
     st.page_link("views/users.py", label="Go to Users", icon=":material/group:")
 
-st.caption(
-    "Type a new entry in the empty bottom row, double-click a cell to change it, or tick a "
-    "row and press the bin icon to delete it. Then press Save. Name and Content are picked "
-    "from the Users and Contents pages. Leave Cycle empty to use the month of the date. "
-    "Balance is calculated: the running total of income − outcome. Click a row's Screenshot "
-    "cell to pick the image that proves it; the picture then shows in that cell."
-)
 edited = st.data_editor(
-    view,
-    key=f"ledger_{st.session_state.get('ledger_no', 0)}",
+    blank_zeros(view),  # an amount of 0 is shown as an empty cell
+    key=f"ledger_{view_key}",
     hide_index=True,
     width="stretch",
+    height=table_height,
     num_rows="dynamic",
     row_height=64 if has_screenshots else None,  # room for the thumbnails
     placeholder="",  # empty cells stay blank, as in a spreadsheet
-    column_order=[*LEDGER_COLUMNS, "preview"],
-    disabled=["balance", "preview"],
+    column_order=[*ledger_columns, "preview"],
+    disabled=["balance", "preview"] if admin else ["balance", "preview", "cycle"],
     column_config={
         "balance": st.column_config.NumberColumn("Balance", **MONEY),
-        "cycle": st.column_config.TextColumn(
+        "cycle": st.column_config.SelectboxColumn(
             "Cycle",
-            validate=r"^(0[1-9]|1[0-2])/\d{4}$",
-            help="MM/YYYY, e.g. 12/2026. Empty means the month of the date.",
+            # The grid shows a cell as empty unless its value is one of the options, so
+            # the cycles of the older rows are listed too, after the ones a new entry
+            # may use. Saving refuses any other cycle for a new entry.
+            options=cycle_choices + [c for c in cycles if c not in cycle_choices],
+            default=cycle_choices[0] if cycle_choices else None,
+            help=f"A new entry can only go in {' or '.join(new_cycles)}."
+            if admin
+            else f"Set by the admin. New entries go in {active_cycle}.",
         ),
         "date": st.column_config.DateColumn(
-            "Date", format="DD/MM/YYYY", required=True, default=date.today()
+            "Date", format=DATE_FORMAT, required=True, default=date.today()
         ),
-        "name": st.column_config.SelectboxColumn("Name", options=people, required=True),
+        "name": st.column_config.SelectboxColumn("Name", options=people),
         "content": st.column_config.SelectboxColumn(
-            "Content", options=contents, help="Contents are managed on the Contents page."
+            "Content", options=contents, help="Contents are managed by the admin on the Contents page."
         ),
-        "income": st.column_config.NumberColumn("Income", min_value=0.0, default=0.0, **MONEY),
-        "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, default=0.0, **MONEY),
+        "income": st.column_config.NumberColumn("Income", min_value=0.0, **MONEY),
+        "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, **MONEY),
         "extra": st.column_config.TextColumn("Extra"),
         "preview": st.column_config.ImageColumn(
             SCREENSHOT_COLUMN,
@@ -189,6 +358,15 @@ edited = st.data_editor(
 
 
 
+scroll_to_bottom(
+    data={
+        "key": view_key,
+        "keep": st.session_state.get("ledger_keep_scroll") == st.session_state.get("ledger_no", 0),
+    },
+    key="ledger_scroll",
+)
+
+
 def pending_changes(edited: pd.DataFrame) -> tuple[list[dict], dict[int, dict], list[int]]:
     """What the grid holds that is not saved yet: new rows, changed rows by id, deleted ids."""
     original = view.set_index("id")
@@ -196,6 +374,9 @@ def pending_changes(edited: pd.DataFrame) -> tuple[list[dict], dict[int, dict], 
     deleted = [i for i in original.index if i not in kept_ids]
     added, updated = [], {}
     for row in edited.to_dict("records"):
+        for amount in ("income", "outcome"):  # an empty amount cell means 0
+            if pd.isna(row[amount]):
+                row[amount] = 0.0
         if pd.isna(row["id"]):
             added.append(row)
             continue
@@ -216,9 +397,14 @@ def reset_ledger() -> None:
 @st.dialog("Screenshot", on_dismiss=reset_ledger)
 def screenshot_dialog(entry_id: int) -> None:
     row = entries.set_index("id").loc[entry_id]
+    if not admin and row["cycle"] != db.get_active_cycle():
+        st.info(f"Cycle {row['cycle']} is closed, so this record cannot be changed.")
+        if row["screenshot"] and db.screenshot_path(row["screenshot"]).exists():
+            st.image(str(db.screenshot_path(row["screenshot"])))
+        return
     income = f"+{fmt(row['income'])}" if row["income"] else ""
     outcome = f"−{fmt(row['outcome'])}" if row["outcome"] else ""
-    parts = [row["date"].strftime("%d/%m/%Y"), row["name"], row["content"], income, outcome]
+    parts = [row["date"].strftime(DATE_STRF), row["name"], row["content"], income, outcome]
     st.caption(" · ".join(part for part in parts if part))
 
     current = row["screenshot"]
@@ -255,8 +441,158 @@ def screenshot_dialog(entry_id: int) -> None:
             st.rerun()
 
 
+@st.dialog("Import from Excel", width="large")
+def import_dialog(unsaved: bool) -> None:
+    st.caption(
+        "Pick an .xlsx file with a row of column names: Cycle, Date, Name, Content, "
+        "Income, Outcome, Extra. Date and Content are required, and Name too unless the "
+        "content is one that allows no name (set on the Contents page). Every row needs an "
+        "income or an outcome above 0. A Balance column is ignored "
+        "because balance is calculated. Leave Cycle empty to use the month of the date. "
+        "Dates can be in any common format (03/05/2026, 05/03/2026, 2026-05-03, 3 May 2026…). "
+        "A cell merged down several rows counts for each of those rows."
+    )
+    upload = st.file_uploader("Excel file", type=["xlsx", "xlsm"])
+    if upload is None:
+        return
+    data = upload.getvalue()
+    try:
+        sheets = excel_import.sheet_names(data)
+        sheet = st.selectbox("Sheet", sheets) if len(sheets) > 1 else sheets[0]
+        table = excel_import.read_sheet(data, sheet)
+    except ValueError as err:
+        st.error(str(err))
+        return
+    # Text dates like 04/05/2026 can be read two ways; ask when the sheet does not settle it.
+    dayfirst, either = excel_import.date_order(table["date"])
+    if either:
+        order = st.radio(
+            "Some dates could be read two ways, like 04/05/2026. They are:",
+            ["Month first (MM/DD/YYYY)", "Day first (DD/MM/YYYY)"],
+            index=0 if not dayfirst else 1,
+            horizontal=True,
+        )
+        dayfirst = order.startswith("Day")
+    known = (db.list_users(), db.list_contents(), entries, dayfirst, db.name_optional_contents())
+    result = excel_import.check(table, *known)
+
+    # Names and contents that are not in the lists but look like a typo of one that is:
+    # ask what to do, then check again with the answers.
+    ADD_NEW = "Add as new"
+    use = {"user": {}, "content": {}}
+    look_alike = [("user", result.similar_users), ("content", result.similar_contents)]
+    if result.similar_users or result.similar_contents:
+        st.warning(
+            "Some values are not in your lists but look like ones that are. Choose what "
+            "each one should be."
+        )
+        for kind, similar in look_alike:
+            for value, alike in similar.items():
+                choice = st.selectbox(
+                    f"{kind.capitalize()} \"{value}\" in the file",
+                    [*alike, ADD_NEW],
+                    format_func=lambda option, value=value, kind=kind: (
+                        f"Add \"{value}\" as a new {kind}"
+                        if option == ADD_NEW
+                        else f"Use existing: {option}"
+                    ),
+                    key=f"import_{kind}_{value}",
+                )
+                if choice != ADD_NEW:
+                    use[kind][value] = choice
+        if use["user"] or use["content"]:
+            result = excel_import.check(
+                table, *known, use_users=use["user"], use_contents=use["content"]
+            )
+    if not result.rows and not result.errors:
+        st.info("This sheet has no rows to import.")
+        return
+
+    if result.errors:
+        st.error(
+            f"{len(result.errors)} row(s) cannot be imported. Fix them in the file and pick it "
+            "again; nothing is imported until every row is valid.\n\n"
+            + "\n".join(f"- {error}" for error in result.errors[:20])
+            + (f"\n- … and {len(result.errors) - 20} more" if len(result.errors) > 20 else "")
+        )
+    skip = bool(result.duplicates) and st.checkbox(
+        f"Skip {len(result.duplicates)} row(s) that are already in the ledger", value=True
+    )
+    rows = [r for i, r in enumerate(result.rows) if not (skip and i in set(result.duplicates))]
+    used_names = {r["name"] for r in rows}
+    used_contents = {r["content"] for r in rows}
+    new_users = [u for u in result.new_users if u in used_names]
+    new_contents = [c for c in result.new_contents if c in used_contents]
+    if new_users:
+        st.warning("New users that will be added: " + ", ".join(new_users))
+    if new_contents:
+        st.warning("New contents that will be added: " + ", ".join(new_contents))
+    if unsaved:
+        st.warning("The table has unsaved changes. Importing will discard them.")
+
+    if rows:
+        preview = pd.DataFrame(rows)[db.COLUMNS]
+        preview["date"] = pd.to_datetime(preview["date"])
+        st.dataframe(
+            blank_zeros(preview),
+            hide_index=True,
+            height=min(36 * (len(preview) + 1) + 4, 320),
+            column_config={
+                "cycle": "Cycle",
+                "date": st.column_config.DateColumn("Date", format=DATE_FORMAT),
+                "name": "Name",
+                "content": "Content",
+                "income": st.column_config.NumberColumn("Income", **MONEY),
+                "outcome": st.column_config.NumberColumn("Outcome", **MONEY),
+                "extra": "Extra",
+            },
+        )
+    label = f"Import {len(rows)} row(s)" if rows else "Nothing to import"
+    if st.button(label, type="primary", disabled=bool(result.errors) or not rows):
+        try:
+            db.import_entries(rows)
+        except ValueError as err:
+            st.error(str(err))
+        else:
+            reset_ledger()
+            st.toast(f"Imported {len(rows)} row(s) from Excel")
+            st.rerun()
+
+
 def save_changes(added: list[dict], updated: dict[int, dict], deleted: list[int]) -> list[int]:
     """Write the grid's unsaved changes. Returns the ids given to the new rows, in order."""
+    # Checked against the data as it is now, not as it was when the page was drawn.
+    now_users = db.load_users()
+    visible_now = access.visible_entries(account, db.load_entries(), now_users)
+    saved_cycles = dict(zip(visible_now["id"].astype(int), visible_now["cycle"]))
+    allowed_cycles = db.new_entry_cycles()
+    # An empty Cycle cell means the active cycle for a new row, no change for an old one.
+    # A manager's new rows get the active cycle whatever the grid held.
+    added = [
+        {**row, "cycle": allowed_cycles[0]}
+        if not admin or pd.isna(row["cycle"]) or not row["cycle"]
+        else row
+        for row in added
+    ]
+    updated = {
+        entry_id: (
+            {**row, "cycle": saved_cycles.get(entry_id, "")}
+            if pd.isna(row["cycle"]) or not row["cycle"]
+            else row
+        )
+        for entry_id, row in updated.items()
+    }
+    access.check_ledger_changes(
+        account,
+        now_users,
+        set(saved_cycles),
+        added,
+        updated,
+        deleted,
+        cycles=saved_cycles,
+        active=allowed_cycles[0],
+    )
+    access.check_new_entry_cycles(added, allowed_cycles)
     new_ids = [db.add_entry(row) for row in added]
     for entry_id, row in updated.items():
         db.update_entry(entry_id, row)
@@ -292,20 +628,70 @@ if click and 0 <= click["row"] < len(edited):
 elif (open_id := st.session_state.pop("shot_open", None)) in set(entries["id"]):
     screenshot_dialog(open_id)
 
-save_col, export_col = st.columns([1, 3])
-if save_col.button("Save changes", type="primary"):
-    try:
-        save_changes(added, updated, deleted)
-    except ValueError as err:
-        st.error(str(err))
+# ---------------------------------------------------------------- saving
+
+def incomplete(row: dict) -> str:
+    """What a new row still needs before it is worth saving; empty when it is ready."""
+    missing = []
+    if pd.isna(row["content"]) or not row["content"]:
+        missing.append("pick a content")
+    if not ((row["income"] or 0) > 0 or (row["outcome"] or 0) > 0):
+        missing.append("enter an income or outcome")
+    return " and ".join(missing)
+
+
+# Changes save themselves. Three things hold a save back, and each says so in the bar:
+# a new row that is not filled in yet, a value that is refused, and deleted rows, which
+# wait for the Delete button because a deletion cannot be undone.
+note, problem = "", False
+if deleted:
+    rows = f"{len(deleted)} row{'' if len(deleted) == 1 else 's'}"
+    note = f"{rows} marked for deletion. Press Delete to confirm."
+    if save_col.button(f"Delete {rows}", type="primary", width="stretch"):
+        try:
+            save_changes(added, updated, deleted)
+        except ValueError as err:
+            note, problem = str(err), True
+        else:
+            reset_ledger()
+            st.toast(f"Deleted {rows}")
+            st.rerun()
+elif added or updated:
+    waiting = next((need for row in added if (need := incomplete(row))), "")
+    if waiting:
+        note = f"New row not saved yet: {waiting}."
     else:
-        reset_ledger()
-        st.toast(f"Saved: {len(added)} added, {len(updated)} updated, {len(deleted)} deleted")
-        st.rerun()
+        try:
+            save_changes(added, updated, [])
+        except ValueError as err:
+            note, problem = f"Not saved: {err}", True
+        else:
+            if not added:
+                # An edit in the middle of the table: stay there instead of jumping down.
+                st.session_state["ledger_keep_scroll"] = st.session_state.get("ledger_no", 0) + 1
+            reset_ledger()
+            st.session_state.pop("ledger_alert", None)
+            st.toast("Saved", icon=":material/check:")
+            st.rerun()
+
+if note:
+    status_box.caption(f":{'red' if problem else 'orange'}[{note}]", text_alignment="right")
+    if problem and st.session_state.get("ledger_alert") != note:
+        st.session_state["ledger_alert"] = note  # one pop-up per problem, not per keystroke
+        st.toast(note, icon=":material/error:")
+else:
+    status_box.caption(totals, text_alignment="right")
+
+if admin and import_col.button("Import from Excel", width="stretch"):
+    import_dialog(bool(added or updated or deleted))
 
 export_col.download_button(
     "Download CSV",
-    view[LEDGER_COLUMNS].to_csv(index=False).encode("utf-8-sig"),
+    view[ledger_columns]
+    .assign(date=view["date"].map(lambda d: d.strftime(DATE_STRF)))
+    .to_csv(index=False)
+    .encode("utf-8-sig"),
     file_name="ledger.csv",
     mime="text/csv",
+    width="stretch",
 )
