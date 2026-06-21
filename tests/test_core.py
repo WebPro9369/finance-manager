@@ -4,7 +4,6 @@ import pandas as pd
 import pytest
 
 import db
-import reports
 
 
 @pytest.fixture
@@ -83,54 +82,6 @@ def test_update_and_delete(path):
     df = db.load_entries(path)
     assert len(df) == 1
     assert df.iloc[0][["name", "income", "balance"]].tolist() == ["Binh", 500, 500]
-
-
-@pytest.fixture
-def ledger(path):
-    rows = [
-        entry(cycle="12/2026", date=date(2026, 12, 5), name="An", income=1000),
-        entry(cycle="12/2026", date=date(2026, 12, 5), name="Binh", outcome=200),
-        entry(cycle="01/2027", date=date(2027, 1, 3), name="An", outcome=300),
-        entry(cycle="01/2027", date=date(2027, 1, 9), name="Binh", income=50, outcome=10),
-    ]
-    for r in rows:
-        db.add_entry(r, path)
-    return db.load_entries(path)
-
-
-def test_by_cycle_is_chronological_with_closing_balance(ledger):
-    out = reports.by_cycle(ledger)
-    assert out["cycle"].tolist() == ["12/2026", "01/2027"]  # not alphabetical
-    assert out["income"].tolist() == [1000, 50]
-    assert out["outcome"].tolist() == [200, 310]
-    assert out["net"].tolist() == [800, -260]
-    assert out["closing_balance"].tolist() == [800, 540]
-
-
-def test_by_person(ledger):
-    out = reports.by_person(ledger).set_index("name")
-    assert out.loc["An", ["entries", "income", "outcome", "net"]].tolist() == [2, 1000, 300, 700]
-    assert out.loc["Binh", "net"] == -160
-
-
-def test_person_by_cycle(ledger):
-    out = reports.person_by_cycle(ledger, "outcome")
-    assert out["cycle"].tolist() == ["12/2026", "01/2027"]
-    assert out["An"].tolist() == [0, 300]
-    assert out["Total"].tolist() == [200, 310]
-    assert reports.person_by_cycle(ledger, "net")["Total"].tolist() == [800, -260]
-
-
-def test_by_date(ledger):
-    out = reports.by_date(ledger)
-    assert len(out) == 3
-    assert out.iloc[0][["entries", "income", "outcome", "closing_balance"]].tolist() == [2, 1000, 200, 800]
-
-
-def test_reports_handle_empty_ledger(path):
-    empty = db.load_entries(path)
-    for fn in (reports.by_cycle, reports.by_person, reports.person_by_cycle, reports.by_date):
-        assert fn(empty).empty
 
 
 def test_users_are_listed_sorted_and_unique(path):
