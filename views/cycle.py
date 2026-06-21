@@ -13,45 +13,51 @@ from ui import TABLE_STYLE, fmt
 
 
 def breakdown_html(table: pd.DataFrame) -> str:
-    """The breakdown as an HTML table, one block of rows per person.
+    """The breakdown as an HTML table: one block per person, columns side by side.
 
-    Each block lists the person's income items, then outcome items (only contents
-    they actually have), then their total income, total outcome and net. The name
-    cell spans the whole block.
+    Columns are Name, Income, Outcome, Total income, Total outcome, Net. Inside
+    Income and Outcome a person's items (content and amount) are stacked one per
+    row; the name and the three totals span all of that person's rows.
     """
+    kinds = set(table.columns.get_level_values(0))
     body = []
     for name, row in table.iterrows():
-        total_block = " total" if name == summary.TOTAL else ""
-        lines = []  # each line is the cells after the name cell
-        for kind in ("Income", "Outcome"):
-            items = row[kind][row[kind] != 0] if kind in row.index.get_level_values(0) else []
-            for i, (content, value) in enumerate(items.items() if len(items) else []):
-                kind_cell = (
-                    f'<td class="kind{total_block}" rowspan="{len(items)}">{kind}</td>' if i == 0 else ""
-                )
-                lines.append(
-                    f'{kind_cell}<td class="metric{total_block}">{escape(str(content))}</td>'
-                    f'<td class="amount{total_block}">{fmt(value)}</td>'
-                )
-        for label, key in (("Total income", "Income"), ("Total outcome", "Outcome"), ("Net", "Net")):
-            lines.append(
-                f'<td class="total" colspan="2">{label}</td>'
-                f'<td class="amount total">{fmt(row[(summary.TOTAL, key)])}</td>'
-            )
-        name_cell = f'<td class="name{total_block}" rowspan="{len(lines)}">{escape(str(name))}</td>'
-        body.append(f'<tr class="first">{name_cell}{lines[0]}</tr>')
-        body.extend(f"<tr>{line}</tr>" for line in lines[1:])
+        bold = " total" if name == summary.TOTAL else ""
+        items = {
+            kind: list(row[kind][row[kind] != 0].items()) if kind in kinds else []
+            for kind in ("Income", "Outcome")
+        }
+        height = max(len(items["Income"]), len(items["Outcome"]), 1)
+        for i in range(height):
+            cells = ""
+            if i == 0:
+                cells += f'<td class="name{bold}" rowspan="{height}">{escape(str(name))}</td>'
+            for kind in ("Income", "Outcome"):
+                if i < len(items[kind]):
+                    content, value = items[kind][i]
+                    cells += (
+                        f'<td class="metric{bold}">{escape(str(content))}</td>'
+                        f'<td class="amount{bold}">{fmt(value)}</td>'
+                    )
+                elif i == len(items[kind]):  # one blank cell fills the rest of the column
+                    cells += f'<td class="blank{bold}" colspan="2" rowspan="{height - i}"></td>'
+            if i == 0:
+                for key in summary.METRICS:
+                    value = fmt(row[(summary.TOTAL, key)])
+                    cells += f'<td class="amount total span" rowspan="{height}">{value}</td>'
+            body.append(f'<tr class="{"first" if i == 0 else ""}">{cells}</tr>')
     return (
-        f'{TABLE_STYLE}<div class="summary-wrap"><table class="summary" style="max-width: 720px">'
-        '<thead><tr><th class="label">Name</th><th class="label">Type</th>'
-        '<th class="label">Content</th><th>Amount</th></tr></thead>'
+        f'{TABLE_STYLE}<div class="summary-wrap"><table class="summary"><thead><tr>'
+        '<th class="label">Name</th><th class="group" colspan="2">Income</th>'
+        '<th class="group" colspan="2">Outcome</th><th class="total">Total income</th>'
+        '<th class="total">Total outcome</th><th class="total">Net</th></tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></div>"
     )
 
 
 st.title("Cycle breakdown")
 st.caption(
-    "Pick a calc cycle to see each person's income and outcome items by content, followed by "
+    "Pick a calc cycle to see each person's income and outcome items by content, next to "
     "their totals and net (income − outcome). The Total block at the bottom adds up everyone."
 )
 
