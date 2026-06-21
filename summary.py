@@ -14,7 +14,8 @@ def by_person_and_cycle(entries: pd.DataFrame, users: list[str]) -> pd.DataFrame
     """Three rows per user (Income, Outcome, Net); one column per cycle, then Total.
 
     Cycles run oldest to newest. Users without entries in a cycle get zeros.
-    Net is income - outcome.
+    Net is income - outcome. After the last user comes a Total block: the same
+    three rows added up over everyone.
     """
     data = pd.DataFrame(
         {
@@ -34,6 +35,9 @@ def by_person_and_cycle(entries: pd.DataFrame, users: list[str]) -> pd.DataFrame
     )
     rows = pd.MultiIndex.from_product([names, METRICS], names=["Name", "Value"])
     out = out.reindex(index=rows, columns=cycles).fillna(0.0)
+    everyone = out.groupby(level="Value").sum().reindex(METRICS)
+    everyone.index = pd.MultiIndex.from_product([[TOTAL], METRICS], names=rows.names)
+    out = pd.concat([out, everyone])
     out[TOTAL] = out.sum(axis=1)
     out.columns.name = None
     return out

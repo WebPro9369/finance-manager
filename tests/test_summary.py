@@ -35,7 +35,7 @@ def test_columns_are_cycles_oldest_first_then_total(path):
 def test_each_person_has_income_outcome_net_rows(path):
     out = table(path)
     assert out.index.tolist()[:3] == [("An", "Income"), ("An", "Outcome"), ("An", "Net")]
-    assert len(out) == 9
+    assert len(out) == 12  # three people and the Total block
 
 
 def test_values_per_person_and_cycle(path):
@@ -48,7 +48,7 @@ def test_values_per_person_and_cycle(path):
 
 def test_every_user_is_listed_even_without_entries(path):
     out = table(path)
-    assert out.index.get_level_values("Name").unique().tolist() == ["An", "Binh", "Chi"]
+    assert out.index.get_level_values("Name").unique().tolist() == ["An", "Binh", "Chi", "Total"]
     assert (out.loc["Chi"] == 0).all().all()
 
 
@@ -57,4 +57,12 @@ def test_no_entries_gives_zero_totals(tmp_path):
     db.add_user("An", p)
     out = summary.by_person_and_cycle(db.load_entries(p), db.list_users(p))
     assert out.columns.tolist() == ["Total"]
-    assert out["Total"].tolist() == [0, 0, 0]
+    assert out["Total"].tolist() == [0, 0, 0, 0, 0, 0]
+
+
+def test_total_block_adds_up_everyone(path):
+    out = table(path)
+    assert out.index.tolist()[-3:] == [("Total", "Income"), ("Total", "Outcome"), ("Total", "Net")]
+    assert out.loc["Total", "12/2026"].tolist() == [1000, 350, 650]
+    assert out.loc["Total", "01/2027"].tolist() == [50, 310, -260]
+    assert out.loc["Total", "Total"].tolist() == [1050, 660, 390]  # grand total
