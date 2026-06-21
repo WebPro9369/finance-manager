@@ -27,8 +27,7 @@ edited = st.data_editor(
     hide_index=True,
     width="stretch",
     num_rows="dynamic",
-    column_order=[*FIELDS, "entries"],
-    disabled=["entries"],
+    column_order=FIELDS,
     column_config={
         "name": st.column_config.TextColumn("Name", required=True),
         "birthday": st.column_config.DateColumn(
@@ -36,9 +35,6 @@ edited = st.data_editor(
         ),
         "team": st.column_config.SelectboxColumn(
             "Team", options=teams, help="Teams are managed on the Teams page."
-        ),
-        "entries": st.column_config.NumberColumn(
-            "Entries", help="Ledger entries under this name. Only users with none can be removed."
         ),
     },
 )
