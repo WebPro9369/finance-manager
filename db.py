@@ -111,46 +111,84 @@ def _user_name(conn: sqlite3.Connection, name: str) -> str:
 
 
 def list_users(path: Path | str | None = None) -> list[str]:
+    return load_users(path)["name"].tolist()
+
+
+def load_users(path: Path | str | None = None) -> pd.DataFrame:
+    """Users sorted by name, with how many ledger entries each has."""
     with connect(path) as conn:
-        return [r[0] for r in conn.execute("SELECT name FROM users ORDER BY name COLLATE NOCASE")]
+        return pd.read_sql_query(
+            "SELECT u.id, u.name, COUNT(e.id) AS entries FROM users u"
+            " LEFT JOIN entries e ON e.name = u.name"
+            " GROUP BY u.id ORDER BY u.name COLLATE NOCASE",
+            conn,
+        )
 
 
-def add_user(name: str, path: Path | str | None = None) -> None:
+def _add_user(conn: sqlite3.Connection, name: str) -> None:
     name = (name or "").strip()
     if not name:
         raise ValueError("User name is required")
+    try:
+        conn.execute("INSERT INTO users (name) VALUES (?)", (name,))
+    except sqlite3.IntegrityError:
+        raise ValueError(f"User {name!r} already exists") from None
+
+
+def _rename_user(conn: sqlite3.Connection, old: str, new: str) -> None:
+    new = (new or "").strip()
+    if not new:
+        raise ValueError("User name is required")
+    old = _user_name(conn, old)
+    try:
+        conn.execute("UPDATE users SET name = ? WHERE name = ?", (new, old))
+    except sqlite3.IntegrityError:
+        raise ValueError(f"User {new!r} already exists") from None
+    conn.execute("UPDATE entries SET name = ? WHERE name = ?", (new, old))
+
+
+def _delete_user(conn: sqlite3.Connection, name: str) -> None:
+    name = _user_name(conn, name)
+    (count,) = conn.execute("SELECT COUNT(*) FROM entries WHERE name = ?", (name,)).fetchone()
+    if count:
+        raise ValueError(
+            f"{name!r} has {count} ledger entr{'y' if count == 1 else 'ies'}, so cannot be "
+            "removed. Delete or reassign those entries first."
+        )
+    conn.execute("DELETE FROM users WHERE name = ?", (name,))
+
+
+def add_user(name: str, path: Path | str | None = None) -> None:
     with connect(path) as conn:
-        try:
-            conn.execute("INSERT INTO users (name) VALUES (?)", (name,))
-        except sqlite3.IntegrityError:
-            raise ValueError(f"User {name!r} already exists") from None
+        _add_user(conn, name)
 
 
 def rename_user(old: str, new: str, path: Path | str | None = None) -> None:
     """Rename a user; their existing entries follow the new name."""
-    new = (new or "").strip()
-    if not new:
-        raise ValueError("New name is required")
     with connect(path) as conn:
-        old = _user_name(conn, old)
-        try:
-            conn.execute("UPDATE users SET name = ? WHERE name = ?", (new, old))
-        except sqlite3.IntegrityError:
-            raise ValueError(f"User {new!r} already exists") from None
-        conn.execute("UPDATE entries SET name = ? WHERE name = ?", (new, old))
+        _rename_user(conn, old, new)
 
 
 def delete_user(name: str, path: Path | str | None = None) -> None:
     """Remove a user. Refused while they still have entries."""
     with connect(path) as conn:
-        name = _user_name(conn, name)
-        (count,) = conn.execute("SELECT COUNT(*) FROM entries WHERE name = ?", (name,)).fetchone()
-        if count:
-            raise ValueError(
-                f"{name!r} has {count} ledger entr{'y' if count == 1 else 'ies'}; "
-                "delete or reassign them first."
-            )
-        conn.execute("DELETE FROM users WHERE name = ?", (name,))
+        _delete_user(conn, name)
+
+
+def save_users(
+    removed: list[str],
+    renamed: dict[str, str],
+    added: list[str],
+    path: Path | str | None = None,
+) -> None:
+    """Apply a batch of user changes. If any one is invalid, none are applied."""
+    with connect(path) as conn:
+        for name in removed:
+            _delete_user(conn, name)
+        for old, new in renamed.items():
+            _rename_user(conn, old, new)
+        for name in added:
+            _add_user(conn, name)
 
 
 def add_entry(entry: dict, path: Path | str | None = None) -> int:
