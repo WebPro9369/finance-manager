@@ -1,0 +1,130 @@
+# Finance Manager
+
+A small web app for keeping a shared money ledger: who paid or received what, for
+which calc cycle, with a running balance and a screenshot as proof. It is written
+in Python with [Streamlit](https://streamlit.io) and stores everything in one
+SQLite file.
+
+## What it does
+
+- **Ledger edited like a spreadsheet.** Type in the bottom row to add an entry,
+  double-click a cell to change it. Changes save themselves, and a note tells you
+  when something is missing or refused.
+- **Running balance.** Calculated from a starting balance plus every income and
+  outcome, in date order. It is never typed in.
+- **Calc cycles** in `MM/YYYY` form. The admin sets the active cycle; team
+  managers can only add or change records in it.
+- **Screenshots.** Click the Screenshot cell of an entry to pick an image or paste
+  one from the clipboard.
+- **Filters and sorting** on every column. The table opens on the active cycle,
+  scrolled to the newest entry.
+- **Merged cells.** Rows that follow each other with the same cycle, date and
+  content show those three as one cell.
+- **Excel import.** Reads `.xlsx` files with flexible column names and date
+  formats, handles merged cells, skips rows already in the ledger, and asks
+  before adding a name or content that looks like a typo of an existing one.
+- **Reports.** A summary per person and cycle, and a breakdown of one cycle by
+  content, both filterable by team.
+- **Logins with three roles**, each account tied to one device.
+
+## Roles
+
+| Role | Sees | Can change |
+| --- | --- | --- |
+| Admin | Everything | Everything: ledger, users, teams, contents, settings |
+| Team manager | Their own team's records and members | Their team's records in the active cycle |
+| User | Their own records | Their own password |
+
+The first device an account logs in from becomes its only device. The admin can
+reset this on the Users page when someone changes phone or computer.
+
+## Getting started
+
+You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+```
+
+```bash
+uv run streamlit run app.py
+```
+
+Then open <http://localhost:8501> **on the computer that runs the app**. The first
+visit asks you to create the admin account, and that step only works from that
+computer. After that:
+
+1. Add teams on the **Teams** page and people on the **Users** page.
+2. Give people a password on the Users page so they can log in.
+3. Add the things an entry can be for on the **Contents** page.
+4. Set the starting balance and the active cycle on the **Settings** page.
+5. Start entering records on the **Finances** page, or import them from Excel.
+
+## Rules for an entry
+
+- **Date** and **Content** are required.
+- **Income or Outcome** must be more than 0.
+- **Name** is required, unless the content is marked "Name can be empty" on the
+  Contents page.
+- A new entry goes in the active cycle or the one after it.
+- Names and contents come from their lists. To merge two that are really the same
+  (a typo, say), rename one to the exact name of the other.
+
+## Importing from Excel
+
+Use **Import from Excel** on the Finances page. The sheet needs a row of column
+names; their order does not matter.
+
+| Column | Required | Notes |
+| --- | --- | --- |
+| Date | Yes | Any common format: `03/05/2026`, `2026-05-03`, `3 May 2026`… |
+| Content | Yes | New values are added to the Contents list |
+| Name | Depends | Not needed for contents that allow an empty name |
+| Income, Outcome | One of them | Must be more than 0 |
+| Cycle | No | Left empty, the month of the date is used |
+| Extra | No | Free text |
+| Balance | Ignored | The balance is calculated |
+
+Nothing is imported until every row is valid; rows with problems are listed with
+their Excel row number.
+
+## Where the data lives
+
+Everything is in the `data/` folder next to the code, which Git ignores:
+
+- `data/finance.db` — the SQLite database
+- `data/screenshots/` — the uploaded images
+
+Back up that folder to back up the app. To point the app at another database
+file, for example a copy to try things on, set `FINANCE_DB`:
+
+```bash
+FINANCE_DB=/path/to/copy.db uv run streamlit run app.py
+```
+
+## Using it from other devices
+
+Streamlit listens on your network by default, so other people can reach the app at
+`http://<your-computer's-address>:8501`. Passwords are stored hashed, sessions
+last 30 days, and repeated wrong passwords lock a login for a while. The app
+itself speaks plain HTTP, so put it behind HTTPS (a reverse proxy or a tunnel)
+before exposing it to the internet.
+
+## Development
+
+```bash
+uv run pytest
+```
+
+| Path | What is in it |
+| --- | --- |
+| `app.py` | Entry point: login and the pages for each role |
+| `db.py` | Storage and all the rules for entries, users, teams and contents |
+| `access.py` | What each role may see and change |
+| `auth.py` | Login, sessions and device registration |
+| `excel_import.py` | Reading and checking Excel sheets |
+| `filters.py` | Ledger filters and sorting |
+| `summary.py` | The numbers behind the two report pages |
+| `ui.py` | Shared styles and helpers |
+| `views/` | One file per page |
+| `tests/` | Tests for everything outside the pages |
