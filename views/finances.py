@@ -62,8 +62,8 @@ st.caption(
     "Type a new entry in the empty bottom row, double-click a cell to change it, or tick a "
     "row and press the bin icon to delete it. Then press Save. Name and Content are picked "
     "from the Users and Contents pages. Leave Cycle empty to use the month of the date. "
-    "Balance is calculated: the running total of income − outcome. Click the Screenshot cell "
-    "of a saved row to pick the image that proves it."
+    "Balance is calculated: the running total of income − outcome. Click a row's Screenshot "
+    "cell to pick the image that proves it; unsaved changes are saved first."
 )
 edited = st.data_editor(
     view,
@@ -128,9 +128,10 @@ def reset_ledger() -> None:
 
 @st.dialog("Screenshot", on_dismiss=reset_ledger)
 def screenshot_dialog(entry_id: int) -> None:
-    row = view.set_index("id").loc[entry_id]
-    amount = f"+{fmt(row['income'])}" if row["income"] else f"−{fmt(row['outcome'])}"
-    parts = [row["date"].strftime("%d/%m/%Y"), row["name"], row["content"], amount]
+    row = entries.set_index("id").loc[entry_id]
+    income = f"+{fmt(row['income'])}" if row["income"] else ""
+    outcome = f"−{fmt(row['outcome'])}" if row["outcome"] else ""
+    parts = [row["date"].strftime("%d/%m/%Y"), row["name"], row["content"], income, outcome]
     st.caption(" · ".join(part for part in parts if part))
 
     current = row["screenshot"]
@@ -157,26 +158,45 @@ def screenshot_dialog(entry_id: int) -> None:
             st.rerun()
 
 
+def save_changes(added: list[dict], updated: dict[int, dict], deleted: list[int]) -> list[int]:
+    """Write the grid's unsaved changes. Returns the ids given to the new rows, in order."""
+    new_ids = [db.add_entry(row) for row in added]
+    for entry_id, row in updated.items():
+        db.update_entry(entry_id, row)
+    db.delete_entries(deleted)
+    return new_ids
+
+
 added, updated, deleted = pending_changes(edited)
 
+# Clicking a Screenshot cell ticks it. Anything unsaved is saved first (a new row
+# needs an id before it can hold a screenshot), then the dialog opens for that row.
 clicked = edited[edited["attach"].fillna(False).astype(bool)]
 if len(clicked):
-    if added or updated or deleted or pd.isna(clicked.iloc[0]["id"]):
-        st.warning(
-            "Save your changes first, then click the Screenshot cell again. "
-            "A screenshot can only be attached to a saved row."
-        )
+    target = clicked.iloc[0]
+    if added or updated or deleted:
+        try:
+            new_ids = save_changes(added, updated, deleted)
+        except ValueError as err:
+            st.error(f"This row could not be saved, so no screenshot can be added yet. {err}")
+        else:
+            if pd.isna(target["id"]):
+                new_rows = edited[edited["id"].isna()].index.tolist()
+                target_id = new_ids[new_rows.index(clicked.index[0])]
+            else:
+                target_id = int(target["id"])
+            st.session_state["shot_open"] = target_id
+            reset_ledger()
+            st.rerun()
     else:
-        screenshot_dialog(int(clicked.iloc[0]["id"]))
+        screenshot_dialog(int(target["id"]))
+elif (open_id := st.session_state.pop("shot_open", None)) in set(entries["id"]):
+    screenshot_dialog(open_id)
 
 save_col, export_col = st.columns([1, 3])
 if save_col.button("Save changes", type="primary"):
     try:
-        for row in added:
-            db.add_entry(row)
-        for entry_id, row in updated.items():
-            db.update_entry(entry_id, row)
-        db.delete_entries(deleted)
+        save_changes(added, updated, deleted)
     except ValueError as err:
         st.error(str(err))
     else:
