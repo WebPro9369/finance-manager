@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS entries (
     outcome REAL NOT NULL DEFAULT 0,
     extra   TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS users (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+-- Entries made before the users list existed: keep their names pickable.
+INSERT OR IGNORE INTO users (name) SELECT DISTINCT name FROM entries;
 """
 
 
@@ -37,7 +43,7 @@ def connect(path: Path | str | None = None):
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     try:
-        conn.execute(_SCHEMA)
+        conn.executescript(_SCHEMA)
         # Databases from before balance became a calculated value still have the column.
         if any(row[1] == "balance" for row in conn.execute("PRAGMA table_info(entries)")):
             conn.execute("ALTER TABLE entries DROP COLUMN balance")
@@ -96,9 +102,61 @@ def _clean(entry: dict) -> dict:
     }
 
 
+def _user_name(conn: sqlite3.Connection, name: str) -> str:
+    """The name as spelled in the users list. Raises ValueError if it is not a user."""
+    row = conn.execute("SELECT name FROM users WHERE name = ?", (name,)).fetchone()
+    if not row:
+        raise ValueError(f"{name!r} is not in the users list. Add them under Users first.")
+    return row[0]
+
+
+def list_users(path: Path | str | None = None) -> list[str]:
+    with connect(path) as conn:
+        return [r[0] for r in conn.execute("SELECT name FROM users ORDER BY name COLLATE NOCASE")]
+
+
+def add_user(name: str, path: Path | str | None = None) -> None:
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("User name is required")
+    with connect(path) as conn:
+        try:
+            conn.execute("INSERT INTO users (name) VALUES (?)", (name,))
+        except sqlite3.IntegrityError:
+            raise ValueError(f"User {name!r} already exists") from None
+
+
+def rename_user(old: str, new: str, path: Path | str | None = None) -> None:
+    """Rename a user; their existing entries follow the new name."""
+    new = (new or "").strip()
+    if not new:
+        raise ValueError("New name is required")
+    with connect(path) as conn:
+        old = _user_name(conn, old)
+        try:
+            conn.execute("UPDATE users SET name = ? WHERE name = ?", (new, old))
+        except sqlite3.IntegrityError:
+            raise ValueError(f"User {new!r} already exists") from None
+        conn.execute("UPDATE entries SET name = ? WHERE name = ?", (new, old))
+
+
+def delete_user(name: str, path: Path | str | None = None) -> None:
+    """Remove a user. Refused while they still have entries."""
+    with connect(path) as conn:
+        name = _user_name(conn, name)
+        (count,) = conn.execute("SELECT COUNT(*) FROM entries WHERE name = ?", (name,)).fetchone()
+        if count:
+            raise ValueError(
+                f"{name!r} has {count} ledger entr{'y' if count == 1 else 'ies'}; "
+                "delete or reassign them first."
+            )
+        conn.execute("DELETE FROM users WHERE name = ?", (name,))
+
+
 def add_entry(entry: dict, path: Path | str | None = None) -> int:
     e = _clean(entry)
     with connect(path) as conn:
+        e["name"] = _user_name(conn, e["name"])
         cur = conn.execute(
             f"INSERT INTO entries ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})",
             [e[c] for c in COLUMNS],
@@ -109,6 +167,7 @@ def add_entry(entry: dict, path: Path | str | None = None) -> int:
 def update_entry(entry_id: int, entry: dict, path: Path | str | None = None) -> None:
     e = _clean(entry)
     with connect(path) as conn:
+        e["name"] = _user_name(conn, e["name"])
         conn.execute(
             f"UPDATE entries SET {', '.join(f'{c} = ?' for c in COLUMNS)} WHERE id = ?",
             [e[c] for c in COLUMNS] + [int(entry_id)],
