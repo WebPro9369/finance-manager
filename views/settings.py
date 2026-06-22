@@ -6,6 +6,7 @@ import streamlit as st
 
 import backup
 import db
+import network
 from ui import DATE_STRF, fmt, require_admin
 
 require_admin()
@@ -62,6 +63,36 @@ with st.form("starting_balance_form", border=False):
             st.error(str(err))
         else:
             st.toast(f"Starting balance saved: {fmt(db.get_starting_balance())}")
+
+st.subheader("Allowed computers")
+own_ip = network.tidy(st.context.ip_address)
+st.caption(
+    "The network addresses that may open the app, one per line: a single address like "
+    "192.168.1.20, or a range like 192.168.1.0/24. Every other computer sees only a "
+    "refusal, before the login screen. Leave it empty to let any computer in. The computer "
+    "that runs the app is always let in. "
+    + (f"You are on {own_ip}." if own_ip else "You are on the computer that runs the app.")
+)
+with st.form("allowed_form", border=False):
+    allowed_text = st.text_area(
+        "Allowed computers",
+        value="\n".join(network.show(rule) for rule in network.get_allowed()),
+        height=140,
+        placeholder="Empty: any computer may connect",
+        label_visibility="collapsed",
+        width=260,
+    )
+    if st.form_submit_button("Save", type="primary"):
+        try:
+            saved = network.set_allowed(allowed_text, own_ip=own_ip)
+        except ValueError as err:
+            st.error(str(err))
+        else:
+            st.toast(
+                f"Only {len(saved)} address{'es' if len(saved) != 1 else ''} may connect now"
+                if saved
+                else "Any computer may connect now"
+            )
 
 st.subheader("Backups")
 st.caption(

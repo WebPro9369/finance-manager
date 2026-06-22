@@ -6,11 +6,21 @@ import access
 import auth
 import backup
 import db
+import network
 import ui
 
 st.set_page_config(page_title="Finance Manager", page_icon="💰", layout="wide")
 
 st.html(ui.APP_STYLE)
+
+# Before anything else, the login screen included: a computer that is not on the admin's
+# list of allowed addresses gets nothing but this message.
+if not network.is_allowed(st.context.ip_address, network.get_allowed()):
+    st.error(
+        f"This computer ({network.tidy(st.context.ip_address)}) is not allowed to open Finance Manager. "
+        "Ask the admin to add its address in Settings."
+    )
+    st.stop()
 
 account = auth.current_account()
 
