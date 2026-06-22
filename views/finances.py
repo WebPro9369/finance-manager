@@ -187,6 +187,12 @@ MERGE_JS = """
 export default function (component) {
   const HEADER = 36;
   let box = null, edges = [], lastScan = 0, frame = 0, stopped = false;
+  // Only the newest run of this script may draw. When the table is swapped for another
+  // (a different cycle, say) an older run can still be alive with the old rows; without
+  // this it kept painting those over the new table.
+  const run = (window.__ledgerMergeRun || 0) + 1;
+  window.__ledgerMergeRun = run;
+  document.querySelectorAll(".ledger-merged").forEach((old) => old.remove());
 
   const scan = (canvas) => {
     // Vertical lines in the top of the header: pixels unlike those on both sides.
@@ -210,6 +216,11 @@ export default function (component) {
 
   const draw = () => {
     if (stopped) return;
+    if (window.__ledgerMergeRun !== run) {
+      stopped = true;
+      if (box) box.remove();
+      return;
+    }
     frame = requestAnimationFrame(draw);
     const { groups, rowHeight, columns } = component.data;
     const scroller = document.querySelector('[class*="st-key-ledger_"] .dvn-scroller');
@@ -320,16 +331,47 @@ f_cycle, f_date, f_name, f_content, f_income, f_outcome, f_extra, f_sort = st.co
     [1.6, 2, 1.3, 1.4, 1, 1, 1.2, 1.6]
 )
 hidden = dict(label_visibility="collapsed")
-# Only the active cycle is shown until another is picked. The key holds the active
-# cycle, so the filter follows it when the admin moves on to the next one.
-sel_cycles = f_cycle.multiselect(
-    tr("Cycle"),
-    cycles,
-    default=[active_cycle] if active_cycle in cycles else [],
-    key=f"filter_cycle_{active_cycle}",
-    placeholder=tr("Cycle: all"),
-    **hidden,
-)
+# One cycle is shown at a time, starting on the active one; the arrows step to the cycle
+# before or after it. The key holds the active cycle, so the page follows it when the
+# admin moves on to the next one.
+steps = sorted(set(cycles) | {active_cycle}, key=db.cycle_sort_key)
+cycle_state = f"shown_cycle_{active_cycle}"
+if st.session_state.get(cycle_state) not in steps:
+    st.session_state[cycle_state] = active_cycle
+shown_cycle = st.session_state[cycle_state]
+at = steps.index(shown_cycle)
+
+
+def step_cycle(by: int) -> None:
+    st.session_state[cycle_state] = steps[at + by]
+
+
+with f_cycle.container(
+    horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", gap=None,
+    key="cycle_steps",
+):
+    st.button(
+        "",
+        icon=":material/chevron_left:",
+        key="cycle_previous",
+        help=tr("Previous cycle"),
+        type="tertiary",
+        disabled=at == 0,
+        on_click=step_cycle,
+        args=(-1,),
+    )
+    st.markdown(f"**{shown_cycle}**")
+    st.button(
+        "",
+        icon=":material/chevron_right:",
+        key="cycle_next",
+        help=tr("Next cycle"),
+        type="tertiary",
+        disabled=at == len(steps) - 1,
+        on_click=step_cycle,
+        args=(1,),
+    )
+sel_cycles = [shown_cycle]
 sel_dates = f_date.date_input(
     tr("Date"), value=(), format=DATE_FORMAT, help=tr("One day and later, or a first and last day."), **hidden
 )
@@ -403,8 +445,9 @@ HELP = "\n\n".join(
             "then shows in that cell."
         ),
         tr(
-            "The row above the table filters each column and sets the order. Only the active "
-            "cycle is shown until you pick other cycles or clear the Cycle filter."
+            "The row above the table filters each column and sets the order. One cycle is "
+            "shown at a time, starting on the active one; the arrows step to the cycle before "
+            "or after it."
         ),
     ]
 )
