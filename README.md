@@ -1,7 +1,9 @@
-# Finance Manager
+# Team Hub
 
-A small web app for keeping a shared money ledger: who paid or received what, for
-which calc cycle, with a running balance and a screenshot as proof. It is written
+A small web app for a team: a shared money ledger (who paid or received what, for
+which calc cycle, with a running balance and a screenshot as proof) and a daily
+report from each person. The app calls itself Team Hub; the name is one line in
+`auth.py`. It is written
 in Python with [Streamlit](https://streamlit.io) and stores everything in one
 SQLite file.
 
@@ -23,8 +25,11 @@ SQLite file.
 - **Excel import.** Reads `.xlsx` files with flexible column names and date
   formats, handles merged cells, skips rows already in the ledger, and asks
   before adding a name or content that looks like a typo of an existing one.
-- **Reports.** A summary per person and cycle, and a breakdown of one cycle by
-  content, both filterable by team.
+- **Summary tables.** A summary per person and cycle, and a breakdown of one cycle
+  by content, both filterable by team.
+- **Daily reports.** Each user and team manager writes one report a day and can
+  change it until the day ends. Team managers read their team's reports and the
+  admin reads everyone's, with a list of who has not handed one in.
 - **Logins with three roles**, each account tied to one device.
 
 ## Roles
@@ -32,8 +37,8 @@ SQLite file.
 | Role | Sees | Can change |
 | --- | --- | --- |
 | Admin | Everything | Everything: ledger, users, teams, contents, settings |
-| Team manager | Their own team's records and members | Their team's records in the active cycle |
-| User | Their own records | Their own password |
+| Team manager | Their own team's records, members and daily reports | Their team's records in the active cycle, their own daily report |
+| User | Only their own daily reports, nothing of the finances | Their own daily report and password |
 
 The first device an account logs in from becomes its only device. The admin can
 reset this on the Users page when someone changes phone or computer.
@@ -141,6 +146,7 @@ uv run pytest
 | `auth.py` | Login, sessions and device registration |
 | `backup.py` | Daily and manual copies of the database |
 | `network.py` | The list of network addresses allowed to open the app |
+| `reports.py` | Daily reports: one per user and day |
 | `excel_import.py` | Reading and checking Excel sheets |
 | `filters.py` | Ledger filters and sorting |
 | `summary.py` | The numbers behind the two report pages |
