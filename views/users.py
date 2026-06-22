@@ -23,8 +23,8 @@ st.caption(
     "remove them. To merge two users who are really the same person (a typo, say), rename "
     "one to the exact name of the other: their records move over and the renamed one "
     "disappears. Then press Save. Role decides what someone sees once they log in: an "
-    "admin sees and changes everything, a team manager sees their own team, a user sees only "
-    "their own records. Address ties someone to a computer: with a network address there "
+    "admin sees and changes everything, a team manager sees their own team, a user sees nothing "
+    "of the finances, only their own daily report. Address ties someone to a computer: with a network address there "
     "(like 192.168.1.20, or several separated by commas), they can log in and work only "
     "from it; left empty, any computer will do. Someone can log in once they have a "
     "password, set below."
@@ -55,7 +55,7 @@ edited = st.data_editor(
             default="user",
             required=True,
             format_func=access.ROLE_LABELS.get,
-            help="Admin: everything. Team manager: their own team. User: their own records.",
+            help="Admin: everything. Team manager: their own team. User: only their own daily report.",
         ),
         "address": st.column_config.TextColumn(
             "Address",
@@ -112,24 +112,27 @@ st.caption(
 if users.empty:
     st.info("Add a user first.")
 else:
-    who_col, password_col, again_col = st.columns(3)
     labels = {
         row.id: f"{row.name}  ·  {access.ROLE_LABELS[row.role]}" + ("" if row.login else "  ·  no login")
         for row in users.itertuples()
     }
     login_no = st.session_state.get("login_no", 0)
+    who_col, _ = st.columns([1, 2])
     user_id = who_col.selectbox("User", list(labels), format_func=labels.get)
-    password = password_col.text_input(
-        "New password",
-        type="password",
-        key=f"login_password_{login_no}",
-        help=f"At least {db.MIN_PASSWORD} characters.",
-    )
-    again = again_col.text_input("New password again", type="password", key=f"login_again_{login_no}")
     chosen = users.set_index("id").loc[user_id]
 
-    set_col, remove_col, device_col, _ = st.columns([1, 1, 1, 3])
-    if set_col.button("Set password", type="primary"):
+    # A form, so both boxes are read at the moment the button is pressed. Outside one, a
+    # box only counts once Enter is pressed or it loses focus, and the button could run
+    # with an older value of it.
+    with st.form(f"login_form_{login_no}", border=False):
+        password_col, again_col, _ = st.columns(3)
+        password = password_col.text_input(
+            "New password", type="password", help=f"At least {db.MIN_PASSWORD} characters."
+        )
+        again = again_col.text_input("New password again", type="password")
+        set_password = st.form_submit_button("Set password", type="primary")
+
+    if set_password:
         if password != again:
             st.error("The two passwords are not the same.")
         else:
@@ -144,6 +147,8 @@ else:
                 st.session_state["login_no"] = login_no + 1  # empties the password boxes
                 st.toast(f"Password set for {chosen['name']}")
                 st.rerun()
+
+    remove_col, device_col, _ = st.columns([1, 1, 4])
     if remove_col.button("Remove login", disabled=not chosen["login"]):
         try:
             db.remove_password(user_id)
