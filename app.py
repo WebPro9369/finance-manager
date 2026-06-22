@@ -4,6 +4,7 @@ import streamlit as st
 
 import access
 import auth
+import backup
 import db
 import ui
 
@@ -21,6 +22,15 @@ if account is None:
     else:
         auth.setup_screen()
     st.stop()
+
+
+# The first use of the app each day makes a copy of the database. A failure must not
+# stop anyone working, but the admin needs to know the copies have stopped.
+try:
+    backup.backup_if_due()
+except Exception as err:  # noqa: BLE001
+    if access.is_admin(account):
+        st.warning(f"Today's automatic backup could not be made: {err}")
 
 
 def page(path: str, title: str, icon: str, default: bool = False) -> st.Page:

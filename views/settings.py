@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import streamlit as st
 
+import backup
 import db
-from ui import fmt, require_admin
+from ui import DATE_STRF, fmt, require_admin
 
 require_admin()
 
@@ -61,3 +62,47 @@ with st.form("starting_balance_form", border=False):
             st.error(str(err))
         else:
             st.toast(f"Starting balance saved: {fmt(db.get_starting_balance())}")
+
+st.subheader("Backups")
+st.caption(
+    f"A copy of the database is made by itself the first time the app is used each day, "
+    f"and the last {backup.KEEP_DAYS} daily copies are kept. Copies you make here with the "
+    "button are kept until you delete the file. Screenshots are not part of a copy. To go "
+    "back to a copy: stop the app, replace data/finance.db with the copy, and start the "
+    "app again."
+)
+if st.button("Back up now"):
+    try:
+        made = backup.backup_now()
+    except Exception as err:  # noqa: BLE001
+        st.error(f"The backup could not be made: {err}")
+    else:
+        st.toast(f"Backup made: {made.name}")
+
+backups = backup.list_backups()
+if not backups:
+    st.info("There are no backups yet.")
+else:
+    st.dataframe(
+        [
+            {
+                "Made": b.made.strftime(f"{DATE_STRF} %H:%M"),
+                "Kind": "Automatic" if b.automatic else "By hand",
+                "Size": f"{b.size / 1024:,.0f} KB",
+                "File": str(b.path.relative_to(backup.folder().parent)),
+            }
+            for b in backups
+        ],
+        hide_index=True,
+        width=760,
+    )
+    chosen = st.selectbox(
+        "Download a copy",
+        backups,
+        format_func=lambda b: b.made.strftime(f"{DATE_STRF} %H:%M")
+        + ("" if b.automatic else "  ·  by hand"),
+        width=260,
+    )
+    st.download_button(
+        "Download", chosen.path.read_bytes(), file_name=chosen.path.name, mime="application/x-sqlite3"
+    )
