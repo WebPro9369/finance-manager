@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Personal finance ledger with multiple report views"
 requires-python = ">=3.11"
 dependencies = [
+    "anthropic>=2.24.0",
     "openpyxl>=3.1",
     "pandas>=2.2",
     "pillow>=10",
