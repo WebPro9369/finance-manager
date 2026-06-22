@@ -9,10 +9,11 @@ import streamlit as st
 
 import db
 import network
+from i18n import later, tr
 
 # The name on the login screen and the browser tab. Normal users see nothing of the
 # finances, so it does not mention them. Change it here to rename the app.
-APP_NAME = "Team Hub"
+APP_NAME = later("Team Hub")  # shown with tr(), so the admin can reword it
 
 # Browsers share cookies between ports of one host, so the port is part of the name:
 # two copies of the app on one machine then keep separate logins.
@@ -150,34 +151,39 @@ def _record_failure(name: str) -> None:
 def login_screen() -> None:
     _, middle, _ = st.columns([1, 1.2, 1])
     with middle:
-        st.title(APP_NAME)
+        st.title(tr(APP_NAME))
         with st.form("login"):
-            name = st.text_input("Name")
-            password = st.text_input("Password", type="password")
-            submitted = st.form_submit_button("Log in", type="primary")
+            name = st.text_input(tr("Name"))
+            password = st.text_input(tr("Password"), type="password")
+            submitted = st.form_submit_button(tr("Log in"), type="primary")
         if not submitted:
             return
         key = name.strip().casefold()
         if wait := _locked_for(key):
-            st.error(f"Too many wrong attempts. Try again in {wait // 60 + 1} minute(s).")
+            st.error(tr("Too many wrong attempts. Try again in {0} minute(s).", wait // 60 + 1))
             return
         found = db.verify_login(name, password)
         if found is None:
             _record_failure(key)
-            st.error("Wrong name or password.")
+            st.error(tr("Wrong name or password."))
             return
         _failures.pop(key, None)
         if not _right_computer(found):
-            here = network.tidy(st.context.ip_address) or "the computer that runs the app"
+            here = network.tidy(st.context.ip_address) or tr("the computer that runs the app")
             st.error(
-                f"This account can only be used from the network address the admin gave "
-                f"it, and this computer is {here}. Ask an admin if that should change."
+                tr(
+                    "This account can only be used from the network address the admin gave it, "
+                    "and this computer is {0}. Ask an admin if that should change.",
+                    here,
+                )
             )
             return
         if not (_admin_at_home(found) or db.claim_device(found["id"], device_id())):
             st.error(
-                "This account is registered to another device, so you cannot log in from "
-                "this one. Ask an admin to reset your device if you have changed it."
+                tr(
+                    "This account is registered to another device, so you cannot log in from "
+                    "this one. Ask an admin to reset your device if you have changed it.",
+                )
             )
             return
         _log_in(found)
@@ -187,31 +193,38 @@ def setup_screen() -> None:
     """First run: nobody can log in yet, so the admin account is created here."""
     _, middle, _ = st.columns([1, 1.4, 1])
     with middle:
-        st.title(APP_NAME)
-        st.subheader("Create the admin account")
+        st.title(tr(APP_NAME))
+        st.subheader(tr("Create the admin account"))
         # Until an admin exists anyone reaching this page could claim the app, so the
         # first account can only be made on the computer that runs it.
         if st.context.ip_address is not None:
             st.warning(
-                "The app has no admin account yet. It has to be created on the computer "
-                "that runs the app: open http://localhost:8501 there."
+                tr(
+                    "The app has no admin account yet. It has to be created on the computer that "
+                    "runs the app: open http://localhost:8501 there.",
+                )
             )
             return
         st.caption(
-            "The admin has full control: the ledger, users, teams and everyone's logins. "
-            "Use the name of an existing user to make that person the admin, or a new name."
+            tr(
+                "The admin has full control: the ledger, users, teams and everyone's logins. Use "
+                "the name of an existing user to make that person the admin, or a new name.",
+            )
         )
         with st.form("setup"):
-            name = st.text_input("Name")
+            name = st.text_input(tr("Name"))
             password = st.text_input(
-                "Password", type="password", help=f"At least {db.MIN_PASSWORD} characters."
+                tr("Password"), type="password", help=tr(
+                    "At least {0} characters.",
+                    db.MIN_PASSWORD,
+                )
             )
-            again = st.text_input("Password again", type="password")
-            submitted = st.form_submit_button("Create admin account", type="primary")
+            again = st.text_input(tr("Password again"), type="password")
+            submitted = st.form_submit_button(tr("Create admin account"), type="primary")
         if not submitted:
             return
         if password != again:
-            st.error("The two passwords are not the same.")
+            st.error(tr("The two passwords are not the same."))
             return
         try:
             found = db.create_first_admin(name, password)

@@ -16,6 +16,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 import db
+from i18n import tr
 
 KEEP_DAYS = 14
 _DAILY = re.compile(r"finance-\d{4}-\d{2}-\d{2}\.db")
@@ -50,7 +51,7 @@ def _copy(source: Path, target: Path) -> Path:
         origin.close()
     if ok != "ok":
         partial.unlink(missing_ok=True)
-        raise sqlite3.DatabaseError(f"The copy did not pass its check: {ok}")
+        raise sqlite3.DatabaseError(tr("The copy did not pass its check: {0}", ok))
     partial.replace(target)  # a half-written copy never has the final name
     return target
 

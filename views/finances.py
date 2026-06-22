@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from html import escape
 import zlib
 from datetime import date
 
@@ -26,20 +27,23 @@ from ui import (
     fmt,
     screenshot_preview,
 )
+from i18n import plural, tr
 
 account = auth.account()
 admin = access.is_admin(account)
 if not access.can_edit_ledger(account):
-    st.error("Only an admin or a team manager can open this page.")
+    st.error(tr("Only an admin or a team manager can open this page."))
     st.stop()
 
-SCREENSHOT_COLUMN = "Screenshot"
+SCREENSHOT_COLUMN = tr("Screenshot")
 
 # Shown in the Screenshot cell of rows without an image.
 ADD_IMAGE_HINT = "data:image/svg+xml;base64," + base64.b64encode(
-    b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="64">'
-    b'<text x="100" y="38" text-anchor="middle" font-family="sans-serif" font-size="15" '
-    b'fill="#8a8a8a">+ Add image</text></svg>'
+    (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="64">'
+        '<text x="100" y="38" text-anchor="middle" font-family="sans-serif" font-size="15" '
+        f'fill="#8a8a8a">{escape(tr("+ Add image"))}</text></svg>'
+    ).encode()
 ).decode()
 
 # The grid does not tell Python which cell was clicked, and image cells are not
@@ -319,27 +323,29 @@ hidden = dict(label_visibility="collapsed")
 # Only the active cycle is shown until another is picked. The key holds the active
 # cycle, so the filter follows it when the admin moves on to the next one.
 sel_cycles = f_cycle.multiselect(
-    "Cycle",
+    tr("Cycle"),
     cycles,
     default=[active_cycle] if active_cycle in cycles else [],
     key=f"filter_cycle_{active_cycle}",
-    placeholder="Cycle: all",
+    placeholder=tr("Cycle: all"),
     **hidden,
 )
 sel_dates = f_date.date_input(
-    "Date", value=(), format=DATE_FORMAT, help="One day and later, or a first and last day.", **hidden
+    tr("Date"), value=(), format=DATE_FORMAT, help=tr("One day and later, or a first and last day."), **hidden
 )
 name_choices = people + ([filters.NO_NAME] if (entries["name"] == "").any() else [])
-sel_people = f_name.multiselect("Name", name_choices, placeholder="Name: all", **hidden)
+sel_people = f_name.multiselect(
+    tr("Name"), name_choices, format_func=tr, placeholder=tr("Name: all"), **hidden
+)
 sel_contents = f_content.multiselect(
-    "Content", sorted(entries["content"].unique()), placeholder="Content: all", **hidden
+    tr("Content"), sorted(entries["content"].unique()), placeholder=tr("Content: all"), **hidden
 )
-sel_income = f_income.text_input("Income", placeholder="Income", help=filters.AMOUNT_HELP, **hidden)
+sel_income = f_income.text_input(tr("Income"), placeholder=tr("Income"), help=tr(filters.AMOUNT_HELP), **hidden)
 sel_outcome = f_outcome.text_input(
-    "Outcome", placeholder="Outcome", help=filters.AMOUNT_HELP, **hidden
+    tr("Outcome"), placeholder=tr("Outcome"), help=tr(filters.AMOUNT_HELP), **hidden
 )
-sel_extra = f_extra.text_input("Extra", placeholder="Extra contains", **hidden)
-sel_sort = f_sort.selectbox("Sort", list(filters.SORTS), **hidden)
+sel_extra = f_extra.text_input(tr("Extra"), placeholder=tr("Extra contains"), **hidden)
+sel_sort = f_sort.selectbox(tr("Sort"), list(filters.SORTS), format_func=tr, **hidden)
 
 chosen = dict(
     cycles=sel_cycles,
@@ -362,47 +368,59 @@ has_screenshots = (view["screenshot"] != "").any()
 # old one, so the grid starts afresh.
 view_key = f"{st.session_state.get('ledger_no', 0)}_{zlib.crc32(repr(chosen).encode())}"
 
-HELP = (
-    "Type a new entry in the empty bottom row, double-click a cell to change it, or tick a "
-    "row and press the bin icon to delete it.\n\n"
-    "Rows that follow each other with the same cycle, date and content show those three "
-    "only once, like a merged cell. An empty cell there means the same as above; type in "
-    "it to give that row its own value.\n\n"
-    "Changes are saved by themselves. A new row is saved once it has a content and an "
-    "income or outcome; if something is missing or wrong, a note at the top right says "
-    "what. Deleting rows asks you to confirm with the Delete button.\n\n"
-    + (
-        "Name and Content are picked from the Users and Contents pages. "
+HELP = "\n\n".join(
+    [
+        tr(
+            "Type a new entry in the empty bottom row, double-click a cell to change it, or "
+            "tick a row and press the bin icon to delete it."
+        ),
+        tr(
+            "Rows that follow each other with the same cycle, date and content show those "
+            "three only once, like a merged cell. An empty cell there means the same as "
+            "above; type in it to give that row its own value."
+        ),
+        tr(
+            "Changes are saved by themselves. A new row is saved once it has a content and "
+            "an income or outcome; if something is missing or wrong, a note at the top right "
+            "says what. Deleting rows asks you to confirm with the Delete button."
+        ),
+        tr(
+            "Name and Content are picked from the Users and Contents pages. A new entry goes "
+            "in the active cycle, {0}, or the one after; set the active cycle on the Settings "
+            "page. Balance is the starting balance (set on the Settings page) plus the "
+            "running total of income − outcome.",
+            active_cycle,
+        )
         if admin
-        else "Name is one of your team's members; Content is picked from the list the admin keeps. "
-    )
-    + (
-        f"A new entry goes in the active cycle, {active_cycle}, or the one after; set the "
-        "active cycle on the Settings page. "
-        if admin
-        else f"You can add, change and delete records only in the active cycle, {active_cycle}, "
-        "which the admin sets; other cycles are read-only. "
-    )
-    + (
-        "Balance is the starting balance (set on the Settings page) plus the running total "
-        "of income − outcome.\n\n"
-        if admin
-        else "\n\n"
-    )
-    + "Click a row's Screenshot cell to pick the image that proves it; the picture then "
-    "shows in that cell.\n\n"
-    "The row above the table filters each column and sets the order. Only the active "
-    "cycle is shown until you pick other cycles or clear the Cycle filter."
+        else tr(
+            "Name is one of your team's members; Content is picked from the list the admin "
+            "keeps. You can add, change and delete records only in the active cycle, {0}, "
+            "which the admin sets; other cycles are read-only.",
+            active_cycle,
+        ),
+        tr(
+            "Click a row's Screenshot cell to pick the image that proves it; the picture "
+            "then shows in that cell."
+        ),
+        tr(
+            "The row above the table filters each column and sets the order. Only the active "
+            "cycle is shown until you pick other cycles or clear the Cycle filter."
+        ),
+    ]
 )
 
-totals = f"Income {fmt(view['income'].sum())} · Outcome {fmt(view['outcome'].sum())} · "
+totals = [
+    tr("Income {0}", fmt(view["income"].sum())),
+    tr("Outcome {0}", fmt(view["outcome"].sum())),
+]
 if admin:
     balance = entries["balance"].iloc[-1] if len(entries) else db.get_starting_balance()
-    totals += f"Balance {fmt(balance)}"
+    totals.append(tr("Balance {0}", fmt(balance)))
 else:
-    totals += f"Net {fmt(view['income'].sum() - view['outcome'].sum())}"
+    totals.append(tr("Net {0}", fmt(view["income"].sum() - view["outcome"].sum())))
+totals = " · ".join(totals)
 
-title_col.subheader("Finances" if admin else f"Team {account['team']} records", help=HELP)
+title_col.subheader(tr("Finances") if admin else tr("Team {0} records", account['team']), help=HELP)
 # Holds the totals, or the note saying why the latest change is not saved yet.
 status_box = totals_col.empty()
 
@@ -413,8 +431,10 @@ table_height = max(300, int(window_height or 800) - TABLE_TOP)
 # ---------------------------------------------------------------- ledger
 
 if admin and not people:
-    st.info("There are no users yet. Add one on the Users page, then pick them in the Name column.")
-    st.page_link("views/users.py", label="Go to Users", icon=":material/group:")
+    st.info(tr(
+        "There are no users yet. Add one on the Users page, then pick them in the Name column.",
+    ))
+    st.page_link("views/users.py", label=tr("Go to Users"), icon=":material/group:")
 
 edited = st.data_editor(
     # An amount of 0 is shown as an empty cell, and so are a cycle, date and content
@@ -430,31 +450,33 @@ edited = st.data_editor(
     column_order=[*ledger_columns, "preview"],
     disabled=["balance", "preview"] if admin else ["balance", "preview", "cycle"],
     column_config={
-        "balance": st.column_config.NumberColumn("Balance", **MONEY),
+        "balance": st.column_config.NumberColumn(tr("Balance"), **MONEY),
         "cycle": st.column_config.SelectboxColumn(
-            "Cycle",
+            tr("Cycle"),
             # The grid shows a cell as empty unless its value is one of the options, so
             # the cycles of the older rows are listed too, after the ones a new entry
             # may use. Saving refuses any other cycle for a new entry.
             options=cycle_choices + [c for c in cycles if c not in cycle_choices],
             default=cycle_choices[0] if cycle_choices else None,
-            help=f"A new entry can only go in {' or '.join(new_cycles)}."
+            help=tr("A new entry can only go in {0}.", ' or '.join(new_cycles))
             if admin
-            else f"Set by the admin. New entries go in {active_cycle}.",
+            else tr("Set by the admin. New entries go in {0}.", active_cycle),
         ),
         "date": st.column_config.DateColumn(
-            "Date", format=DATE_FORMAT, default=date.today()
+            tr("Date"), format=DATE_FORMAT, default=date.today()
         ),
-        "name": st.column_config.SelectboxColumn("Name", options=people),
+        "name": st.column_config.SelectboxColumn(tr("Name"), options=people),
         "content": st.column_config.SelectboxColumn(
-            "Content", options=contents, help="Contents are managed by the admin on the Contents page."
+            tr("Content"), options=contents, help=tr(
+                "Contents are managed by the admin on the Contents page.",
+            )
         ),
-        "income": st.column_config.NumberColumn("Income", min_value=0.0, **MONEY),
-        "outcome": st.column_config.NumberColumn("Outcome", min_value=0.0, **MONEY),
-        "extra": st.column_config.TextColumn("Extra"),
+        "income": st.column_config.NumberColumn(tr("Income"), min_value=0.0, **MONEY),
+        "outcome": st.column_config.NumberColumn(tr("Outcome"), min_value=0.0, **MONEY),
+        "extra": st.column_config.TextColumn(tr("Extra")),
         "preview": st.column_config.ImageColumn(
             SCREENSHOT_COLUMN,
-            help="Click a cell to pick, replace or remove the image that proves the entry.",
+            help=tr("Click a cell to pick, replace or remove the image that proves the entry."),
         ),
     },
 )
@@ -540,11 +562,11 @@ def reset_ledger() -> None:
     st.session_state["ledger_no"] = st.session_state.get("ledger_no", 0) + 1
 
 
-@st.dialog("Screenshot", on_dismiss=reset_ledger)
+@st.dialog(tr("Screenshot"), on_dismiss=reset_ledger)
 def screenshot_dialog(entry_id: int) -> None:
     row = entries.set_index("id").loc[entry_id]
     if not admin and row["cycle"] != db.get_active_cycle():
-        st.info(f"Cycle {row['cycle']} is closed, so this record cannot be changed.")
+        st.info(tr("Cycle {0} is closed, so this record cannot be changed.", row['cycle']))
         if row["screenshot"] and db.screenshot_path(row["screenshot"]).exists():
             st.image(str(db.screenshot_path(row["screenshot"])))
         return
@@ -555,10 +577,10 @@ def screenshot_dialog(entry_id: int) -> None:
 
     current = row["screenshot"]
     upload = st.file_uploader(
-        "Replace with another image" if current else "Pick the image that proves this entry",
+        tr("Replace with another image") if current else tr("Pick the image that proves this entry"),
         type=["png", "jpg", "jpeg", "webp", "gif"],
     )
-    st.caption("Or paste an image from the clipboard: Ctrl+V (⌘V on a Mac).")
+    st.caption(tr("Or paste an image from the clipboard: Ctrl+V (⌘V on a Mac)."))
     pasted = screenshot_paste(on_pasted_change=lambda: None, key="shot_paste").pasted
     image = None
     if upload is not None:
@@ -567,7 +589,7 @@ def screenshot_dialog(entry_id: int) -> None:
         try:
             image = base64.b64decode(pasted["image"].split(",", 1)[1])
         except (IndexError, ValueError):
-            st.error("The pasted clipboard content is not an image.")
+            st.error(tr("The pasted clipboard content is not an image."))
     if image is not None:
         try:
             db.set_screenshot(entry_id, image)
@@ -575,36 +597,38 @@ def screenshot_dialog(entry_id: int) -> None:
             st.error(str(err))
         else:
             reset_ledger()
-            st.toast("Screenshot saved")
+            st.toast(tr("Screenshot saved"))
             st.rerun()
 
     if current and db.screenshot_path(current).exists():
         st.image(str(db.screenshot_path(current)))
-        if st.button("Remove screenshot"):
+        if st.button(tr("Remove screenshot")):
             db.remove_screenshot(entry_id)
             reset_ledger()
-            st.toast("Screenshot removed")
+            st.toast(tr("Screenshot removed"))
             st.rerun()
 
 
-@st.dialog("Import from Excel", width="large")
+@st.dialog(tr("Import from Excel"), width="large")
 def import_dialog(unsaved: bool) -> None:
     st.caption(
-        "Pick an .xlsx file with a row of column names: Cycle, Date, Name, Content, "
-        "Income, Outcome, Extra. Date and Content are required, and Name too unless the "
-        "content is one that allows no name (set on the Contents page). Every row needs an "
-        "income or an outcome above 0. A Balance column is ignored "
-        "because balance is calculated. Leave Cycle empty to use the month of the date. "
-        "Dates can be in any common format (03/05/2026, 05/03/2026, 2026-05-03, 3 May 2026…). "
-        "A cell merged down several rows counts for each of those rows."
+        tr(
+            "Pick an .xlsx file with a row of column names: Cycle, Date, Name, Content, Income, "
+            "Outcome, Extra. Date and Content are required, and Name too unless the content is "
+            "one that allows no name (set on the Contents page). Every row needs an income or an "
+            "outcome above 0. A Balance column is ignored because balance is calculated. Leave "
+            "Cycle empty to use the month of the date. Dates can be in any common format "
+            "(03/05/2026, 05/03/2026, 2026-05-03, 3 May 2026…). A cell merged down several rows "
+            "counts for each of those rows.",
+        )
     )
-    upload = st.file_uploader("Excel file", type=["xlsx", "xlsm"])
+    upload = st.file_uploader(tr("Excel file"), type=["xlsx", "xlsm"])
     if upload is None:
         return
     data = upload.getvalue()
     try:
         sheets = excel_import.sheet_names(data)
-        sheet = st.selectbox("Sheet", sheets) if len(sheets) > 1 else sheets[0]
+        sheet = st.selectbox(tr("Sheet"), sheets) if len(sheets) > 1 else sheets[0]
         table = excel_import.read_sheet(data, sheet)
     except ValueError as err:
         st.error(str(err))
@@ -613,12 +637,15 @@ def import_dialog(unsaved: bool) -> None:
     dayfirst, either = excel_import.date_order(table["date"])
     if either:
         order = st.radio(
-            "Some dates could be read two ways, like 04/05/2026. They are:",
-            ["Month first (MM/DD/YYYY)", "Day first (DD/MM/YYYY)"],
+            tr("Some dates could be read two ways, like 04/05/2026. They are:"),
+            [False, True],
+            format_func=lambda day_first: tr("Day first (DD/MM/YYYY)")
+            if day_first
+            else tr("Month first (MM/DD/YYYY)"),
             index=0 if not dayfirst else 1,
             horizontal=True,
         )
-        dayfirst = order.startswith("Day")
+        dayfirst = bool(order)
     known = (db.list_users(), db.list_contents(), entries, dayfirst, db.name_optional_contents())
     result = excel_import.check(table, *known)
 
@@ -629,18 +656,26 @@ def import_dialog(unsaved: bool) -> None:
     look_alike = [("user", result.similar_users), ("content", result.similar_contents)]
     if result.similar_users or result.similar_contents:
         st.warning(
-            "Some values are not in your lists but look like ones that are. Choose what "
-            "each one should be."
+            tr(
+                "Some values are not in your lists but look like ones that are. Choose what each "
+                "one should be.",
+            )
         )
         for kind, similar in look_alike:
             for value, alike in similar.items():
                 choice = st.selectbox(
-                    f"{kind.capitalize()} \"{value}\" in the file",
+                    tr("User \"{0}\" in the file", value)
+                    if kind == "user"
+                    else tr("Content \"{0}\" in the file", value),
                     [*alike, ADD_NEW],
                     format_func=lambda option, value=value, kind=kind: (
-                        f"Add \"{value}\" as a new {kind}"
+                        (
+                            tr("Add \"{0}\" as a new user", value)
+                            if kind == "user"
+                            else tr("Add \"{0}\" as a new content", value)
+                        )
                         if option == ADD_NEW
-                        else f"Use existing: {option}"
+                        else tr("Use existing: {0}", option)
                     ),
                     key=f"import_{kind}_{value}",
                 )
@@ -651,18 +686,26 @@ def import_dialog(unsaved: bool) -> None:
                 table, *known, use_users=use["user"], use_contents=use["content"]
             )
     if not result.rows and not result.errors:
-        st.info("This sheet has no rows to import.")
+        st.info(tr("This sheet has no rows to import."))
         return
 
     if result.errors:
         st.error(
-            f"{len(result.errors)} row(s) cannot be imported. Fix them in the file and pick it "
-            "again; nothing is imported until every row is valid.\n\n"
+            tr(
+                "{0} row(s) cannot be imported. Fix them in the file and pick it again; nothing "
+                "is imported until every row is valid.",
+                len(result.errors),
+            )
+            + "\n\n"
             + "\n".join(f"- {error}" for error in result.errors[:20])
-            + (f"\n- … and {len(result.errors) - 20} more" if len(result.errors) > 20 else "")
+            + (
+                "\n- " + tr("… and {0} more", len(result.errors) - 20)
+                if len(result.errors) > 20
+                else ""
+            )
         )
     skip = bool(result.duplicates) and st.checkbox(
-        f"Skip {len(result.duplicates)} row(s) that are already in the ledger", value=True
+        tr("Skip {0} row(s) that are already in the ledger", len(result.duplicates)), value=True
     )
     rows = [r for i, r in enumerate(result.rows) if not (skip and i in set(result.duplicates))]
     used_names = {r["name"] for r in rows}
@@ -670,11 +713,11 @@ def import_dialog(unsaved: bool) -> None:
     new_users = [u for u in result.new_users if u in used_names]
     new_contents = [c for c in result.new_contents if c in used_contents]
     if new_users:
-        st.warning("New users that will be added: " + ", ".join(new_users))
+        st.warning(tr("New users that will be added: ") + ", ".join(new_users))
     if new_contents:
-        st.warning("New contents that will be added: " + ", ".join(new_contents))
+        st.warning(tr("New contents that will be added: ") + ", ".join(new_contents))
     if unsaved:
-        st.warning("The table has unsaved changes. Importing will discard them.")
+        st.warning(tr("The table has unsaved changes. Importing will discard them."))
 
     if rows:
         preview = pd.DataFrame(rows)[db.COLUMNS]
@@ -684,16 +727,16 @@ def import_dialog(unsaved: bool) -> None:
             hide_index=True,
             height=min(36 * (len(preview) + 1) + 4, 320),
             column_config={
-                "cycle": "Cycle",
-                "date": st.column_config.DateColumn("Date", format=DATE_FORMAT),
-                "name": "Name",
-                "content": "Content",
-                "income": st.column_config.NumberColumn("Income", **MONEY),
-                "outcome": st.column_config.NumberColumn("Outcome", **MONEY),
-                "extra": "Extra",
+                "cycle": tr("Cycle"),
+                "date": st.column_config.DateColumn(tr("Date"), format=DATE_FORMAT),
+                "name": tr("Name"),
+                "content": tr("Content"),
+                "income": st.column_config.NumberColumn(tr("Income"), **MONEY),
+                "outcome": st.column_config.NumberColumn(tr("Outcome"), **MONEY),
+                "extra": tr("Extra"),
             },
         )
-    label = f"Import {len(rows)} row(s)" if rows else "Nothing to import"
+    label = tr("Import {0} row(s)", len(rows)) if rows else tr("Nothing to import")
     if st.button(label, type="primary", disabled=bool(result.errors) or not rows):
         try:
             db.import_entries(rows)
@@ -701,7 +744,7 @@ def import_dialog(unsaved: bool) -> None:
             st.error(str(err))
         else:
             reset_ledger()
-            st.toast(f"Imported {len(rows)} row(s) from Excel")
+            st.toast(tr("Imported {0} row(s) from Excel", len(rows)))
             st.rerun()
 
 
@@ -759,7 +802,10 @@ if click and 0 <= click["row"] < len(edited):
         try:
             new_ids = save_changes(added, updated, deleted)
         except ValueError as err:
-            st.error(f"This row could not be saved, so no screenshot can be added yet. {err}")
+            st.error(tr(
+                "This row could not be saved, so no screenshot can be added yet. {0}",
+                err,
+            ))
         else:
             if pd.isna(target["id"]):
                 new_rows = edited[edited["id"].isna()].index.tolist()
@@ -780,10 +826,10 @@ def incomplete(row: dict) -> str:
     """What a new row still needs before it is worth saving; empty when it is ready."""
     missing = []
     if pd.isna(row["content"]) or not row["content"]:
-        missing.append("pick a content")
+        missing.append(tr("pick a content"))
     if not ((row["income"] or 0) > 0 or (row["outcome"] or 0) > 0):
-        missing.append("enter an income or outcome")
-    return " and ".join(missing)
+        missing.append(tr("enter an income or outcome"))
+    return f" {tr('and')} ".join(missing)
 
 
 # Changes save themselves. Three things hold a save back, and each says so in the bar:
@@ -791,33 +837,33 @@ def incomplete(row: dict) -> str:
 # wait for the Delete button because a deletion cannot be undone.
 note, problem = "", False
 if deleted:
-    rows = f"{len(deleted)} row{'' if len(deleted) == 1 else 's'}"
-    note = f"{rows} marked for deletion. Press Delete to confirm."
-    if save_col.button(f"Delete {rows}", type="primary", width="stretch"):
+    rows = plural(len(deleted), "{0} row", "{0} rows")
+    note = tr("{0} marked for deletion. Press Delete to confirm.", rows)
+    if save_col.button(tr("Delete {0}", rows), type="primary", width="stretch"):
         try:
             save_changes(added, updated, deleted)
         except ValueError as err:
             note, problem = str(err), True
         else:
             reset_ledger()
-            st.toast(f"Deleted {rows}")
+            st.toast(tr("Deleted {0}", rows))
             st.rerun()
 elif added or updated:
     waiting = next((need for row in added if (need := incomplete(row))), "")
     if waiting:
-        note = f"New row not saved yet: {waiting}."
+        note = tr("New row not saved yet: {0}.", waiting)
     else:
         try:
             save_changes(added, updated, [])
         except ValueError as err:
-            note, problem = f"Not saved: {err}", True
+            note, problem = tr("Not saved: {0}", err), True
         else:
             if not added:
                 # An edit in the middle of the table: stay there instead of jumping down.
                 st.session_state["ledger_keep_scroll"] = st.session_state.get("ledger_no", 0) + 1
             reset_ledger()
             st.session_state.pop("ledger_alert", None)
-            st.toast("Saved", icon=":material/check:")
+            st.toast(tr("Saved"), icon=":material/check:")
             st.rerun()
 
 if note:
@@ -828,11 +874,11 @@ if note:
 else:
     status_box.caption(totals, text_alignment="right")
 
-if admin and import_col.button("Import from Excel", width="stretch"):
+if admin and import_col.button(tr("Import from Excel"), width="stretch"):
     import_dialog(bool(added or updated or deleted))
 
 export_col.download_button(
-    "Download CSV",
+    tr("Download CSV"),
     view[ledger_columns]
     .assign(date=view["date"].map(lambda d: d.strftime(DATE_STRF)))
     .to_csv(index=False)

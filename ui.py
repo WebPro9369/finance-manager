@@ -13,6 +13,7 @@ import access
 import auth
 import db
 import summary
+from i18n import tr
 
 MONEY = dict(format="localized")
 # Dates are shown month first everywhere: in grids, captions and the CSV export.
@@ -80,7 +81,7 @@ TABLE_STYLE = """
 def require_admin() -> None:
     """Stop the page unless an admin is logged in. The first line of every admin-only page."""
     if not access.is_admin(auth.account()):
-        st.error("Only an admin can open this page.")
+        st.error(tr("Only an admin can open this page."))
         st.stop()
 
 
@@ -93,20 +94,21 @@ def team_filter(entries: pd.DataFrame, container=st) -> tuple[pd.DataFrame, list
     account = auth.account()
     if not access.is_admin(account):
         if not access.manages_team(account):
-            st.error("This page is for admins and team managers.")
+            st.error(tr("This page is for admins and team managers."))
             st.stop()
         names = access.visible_names(account, users)
-        container.markdown(f"**Team {account['team']}**")
+        container.markdown(tr("**Team {0}**", account['team']))
         return entries[entries["name"].isin(names)], names, account["team"]
     choices = summary.team_choices(users)
     team = container.selectbox(
-        "Team",
+        tr("Team"),
         choices,
+        format_func=tr,
         width=220,
         disabled=len(choices) == 1,
-        help="Limit the table to one team's members. Teams are set on the Users page."
+        help=tr("Limit the table to one team's members. Teams are set on the Users page.")
         if len(choices) > 1
-        else "No user is in a team yet. Put users in teams on the Users page.",
+        else tr("No user is in a team yet. Put users in teams on the Users page."),
     )
     return (*summary.for_team(entries, users, team), team)
 
@@ -216,13 +218,13 @@ def report_html(report, items: pd.DataFrame, with_admin_note: bool) -> str:
             for note in notes.itertuples()
         )
         total = hours_text(notes["hours"].sum())
-        return f"<table><caption>{heading}<b>{total}</b></caption>{rows}</table>"
+        return f"<table><caption>{escape(heading)}<b>{total}</b></caption>{rows}</table>"
 
-    html = part("Jobs", reports.JOB) + part("Work done", reports.TOPIC)
+    html = part(tr("Jobs"), reports.JOB) + part(tr("Work done"), reports.TOPIC)
     if report.text.strip():  # a report from before the parts existed
         html += f'<div class="plain">{escape(report.text)}</div>'
     if with_admin_note and report.admin_note.strip():
-        html += f'<div class="note"><b>Note to the admin</b>{escape(report.admin_note)}</div>'
+        html += f'<div class="note"><b>{escape(tr('Note to the admin'))}</b>{escape(report.admin_note)}</div>'
     return f'{REPORT_STYLE}<div class="report">{html}</div>'
 
 

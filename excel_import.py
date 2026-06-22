@@ -13,6 +13,7 @@ import openpyxl
 import pandas as pd
 
 import db
+from i18n import tr
 
 # Column headers accepted in the sheet (compared in lower case), per ledger field.
 # "balance" is calculated by the app, so a Balance column is ignored like any other.
@@ -51,7 +52,7 @@ def _open(data: bytes):
         # data_only: read what a formula cell shows, not the formula.
         return openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     except Exception as err:  # openpyxl raises several unrelated types for a bad file
-        raise ValueError("This file could not be read as an Excel workbook (.xlsx).") from err
+        raise ValueError(tr("This file could not be read as an Excel workbook (.xlsx).")) from err
 
 
 def sheet_names(data: bytes) -> list[str]:
@@ -90,9 +91,11 @@ def read_sheet(data: bytes, sheet: str | int = 0) -> pd.DataFrame:
     if header_at is None:
         missing = [name for name in REQUIRED if name not in found]
         raise ValueError(
-            "The sheet needs a row with the column names. Missing: "
-            + ", ".join(name.capitalize() for name in missing)
-            + ". Accepted columns: Cycle, Date, Name, Content, Income, Outcome, Extra."
+            tr(
+                "The sheet needs a row with the column names. Missing: {0}. Accepted "
+                "columns: Cycle, Date, Name, Content, Income, Outcome, Extra.",
+                ", ".join(tr(name.capitalize()) for name in missing),
+            )
         )
 
     # Rows that hold nothing of their own are skipped, even inside a merged block.
@@ -195,7 +198,7 @@ def _date(value, dayfirst: bool = False):
         # dayfirst is a preference: 25/12/2026 and 12/25/2026 are both understood either way.
         return dateutil.parser.parse(text, dayfirst=dayfirst).date()
     except (ValueError, OverflowError):
-        raise ValueError(f"Date {text!r} is not a date") from None
+        raise ValueError(tr("Date {0!r} is not a date", text)) from None
 
 
 def _amount(value, label: str):
@@ -206,7 +209,7 @@ def _amount(value, label: str):
         try:
             return float(value)
         except (ValueError, TypeError):
-            raise ValueError(f"{label} {value!r} is not a number") from None
+            raise ValueError(tr("{0} {1!r} is not a number", label, value)) from None
     text = re.sub(r"[^\d,.\-()]", "", value)
     negative = text.startswith("-") or (text.startswith("(") and text.endswith(")"))
     text = re.sub(r"[\-()]", "", text)
@@ -222,7 +225,7 @@ def _amount(value, label: str):
     try:
         number = float(text)
     except ValueError:
-        raise ValueError(f"{label} {value!r} is not a number") from None
+        raise ValueError(tr("{0} {1!r} is not a number", label, value)) from None
     return -number if negative else number
 
 
@@ -279,14 +282,14 @@ def check(
                     "date": _date(row["date"], dayfirst),
                     "name": row["name"],
                     "content": row["content"],
-                    "income": _amount(row["income"], "Income"),
-                    "outcome": _amount(row["outcome"], "Outcome"),
+                    "income": _amount(row["income"], tr("Income")),
+                    "outcome": _amount(row["outcome"], tr("Outcome")),
                     "extra": row["extra"],
                 },
                 set(name_optional),
             )
         except (ValueError, TypeError) as err:
-            result.errors.append(f"Row {number}: {err}")
+            result.errors.append(tr("Row {0}: {1}", number, err))
             continue
         if entry["name"]:
             entry["name"] = spelled(entry["name"], known_users, new_users, use_users)

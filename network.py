@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import re
 from pathlib import Path
+from i18n import tr
 
 KEY = "allowed_addresses"
 
@@ -27,7 +28,10 @@ def parse(text: str) -> list[str]:
             rule = str(ipaddress.ip_network(item, strict=False))
         except ValueError:
             raise ValueError(
-                f"{item!r} is not an address (like 192.168.1.20) or a range (like 192.168.1.0/24)"
+                tr(
+                    "{0!r} is not an address (like 192.168.1.20) or a range (like 192.168.1.0/24)",
+                    item,
+                )
             ) from None
         if rule not in rules:
             rules.append(rule)
@@ -94,8 +98,11 @@ def set_allowed(text: str, path: Path | str | None = None, own_ip: str | None = 
     rules = parse(text)
     if not is_allowed(own_ip, rules):
         raise ValueError(
-            f"This list does not include the computer you are on ({own_ip}). "
-            "Add it, or you would be shut out as soon as you save."
+            tr(
+                "This list does not include the computer you are on ({0}). Add it, or you would "
+                "be shut out as soon as you save.",
+                own_ip,
+            )
         )
     import db
 

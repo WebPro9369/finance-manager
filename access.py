@@ -10,8 +10,14 @@ A manager who is in no team has no team to see, so they are treated as a user.
 from __future__ import annotations
 
 import pandas as pd
+from i18n import later, tr
 
-ROLE_LABELS = {"admin": "Admin", "manager": "Team manager", "user": "User"}
+ROLE_LABELS = {"admin": later("Admin"), "manager": later("Team manager"), "user": later("User")}
+
+
+def role_label(role: str) -> str:
+    """The name of a role in the language in use."""
+    return tr(ROLE_LABELS[role])
 
 
 def is_admin(account: dict) -> bool:
@@ -68,7 +74,7 @@ def check_ledger_changes(
     if is_admin(account):
         return
     if not manages_team(account):
-        raise ValueError("You cannot change the ledger.")
+        raise ValueError(tr("You cannot change the ledger."))
     members = visible_names(account, users)
     allowed = {name.casefold() for name in members}
     for row in [*added, *updated.values()]:
@@ -76,24 +82,31 @@ def check_ledger_changes(
         name = "" if name is None or (not isinstance(name, str) and pd.isna(name)) else str(name).strip()
         if name.casefold() not in allowed:
             raise ValueError(
-                f"You can only keep records for members of team {account['team']}: "
+                tr("You can only keep records for members of team {0}: ", account['team'])
                 + ", ".join(members)
             )
     if any(int(entry_id) not in visible_ids for entry_id in [*updated, *deleted]):
-        raise ValueError("You can only change records of your own team.")
+        raise ValueError(tr("You can only change records of your own team."))
     if any(str(row.get("cycle") or "").strip() != (active or "") for row in added):
-        raise ValueError(f"New records go in the active cycle, {active}. Only the admin can change that.")
+        raise ValueError(tr(
+            "New records go in the active cycle, {0}. Only the admin can change that.",
+            active,
+        ))
     closed = {(cycles or {}).get(int(entry_id), "") for entry_id in [*updated, *deleted]}
     if closed - {active}:
         raise ValueError(
-            f"Only records of the active cycle, {active}, can be changed or deleted. "
-            f"Cycle {', '.join(sorted(closed - {active}))} is closed."
+            tr(
+                "Only records of the active cycle, {0}, can be changed or deleted. Cycle {1} is "
+                "closed.",
+                active,
+                ', '.join(sorted(closed - {active})),
+            )
         )
     if any(
         str(row.get("cycle") or "").strip() != (cycles or {}).get(int(entry_id), "")
         for entry_id, row in updated.items()
     ):
-        raise ValueError("Only the admin can change the cycle of a record.")
+        raise ValueError(tr("Only the admin can change the cycle of a record."))
 
 
 def check_new_entry_cycles(added: list[dict], allowed: list[str]) -> None:
@@ -102,5 +115,9 @@ def check_new_entry_cycles(added: list[dict], allowed: list[str]) -> None:
         cycle = str(row.get("cycle") or "").strip()
         if cycle not in allowed:
             raise ValueError(
-                f"A new record can only be in cycle {' or '.join(allowed)}, not {cycle!r}."
+                tr(
+                    "A new record can only be in cycle {0}, not {1!r}.",
+                    ' or '.join(allowed),
+                    cycle,
+                )
             )

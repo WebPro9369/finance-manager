@@ -5,10 +5,13 @@ from __future__ import annotations
 import pandas as pd
 
 from db import cycle_sort_key
+from i18n import later
 
-METRICS = ["Income", "Outcome", "Net"]
-TOTAL = "Total"
-NO_NAME = "(no name)"
+# These labels are the keys of the tables built here, always in English. The pages show
+# them through tr(), so they follow the language in use.
+METRICS = [later("Income"), later("Outcome"), later("Net")]
+TOTAL = later("Total")
+NO_NAME = later("(no name)")
 
 
 def _names(users: list[str], used) -> list[str]:
@@ -52,8 +55,8 @@ def by_person_and_cycle(entries: pd.DataFrame, users: list[str]) -> pd.DataFrame
     return out
 
 
-ALL_TEAMS = "All teams"
-NO_TEAM = "(no team)"
+ALL_TEAMS = later("All teams")
+NO_TEAM = later("(no team)")
 
 
 def team_choices(users: pd.DataFrame) -> list[str]:
@@ -74,7 +77,7 @@ def for_team(entries: pd.DataFrame, users: pd.DataFrame, team: str) -> tuple[pd.
     return entries[entries["name"].isin(names)], names
 
 
-NO_CONTENT = "(no content)"
+NO_CONTENT = later("(no content)")
 
 
 def cycle_breakdown(entries: pd.DataFrame, users: list[str], cycle: str) -> pd.DataFrame:

@@ -24,6 +24,7 @@ from pathlib import Path
 import pandas as pd
 
 import db
+from i18n import tr
 
 MAX_LENGTH = 5000
 JOB, TOPIC = "job", "topic"
@@ -65,7 +66,7 @@ def load_jobs(path: Path | str | None = None, user_id: int | None = None) -> pd.
 
 def _job_fields(job: dict) -> tuple[str, float | None, str | None, str, str]:
     if _blank(job.get("title")):
-        raise ValueError("Every job needs a title.")
+        raise ValueError(tr("Every job needs a title."))
     title = str(job["title"]).strip()
     salary = job.get("salary")
     if _blank(salary):
@@ -74,9 +75,9 @@ def _job_fields(job: dict) -> tuple[str, float | None, str | None, str, str]:
         try:
             salary = float(salary)
         except (TypeError, ValueError):
-            raise ValueError(f"Salary of {title!r} must be a number.") from None
+            raise ValueError(tr("Salary of {0!r} must be a number.", title)) from None
         if salary < 0:
-            raise ValueError(f"Salary of {title!r} cannot be negative.")
+            raise ValueError(tr("Salary of {0!r} cannot be negative.", title))
     started = job.get("started")
     started = None if _blank(started) else pd.Timestamp(started).date().isoformat()
     stack, platform = (
@@ -102,7 +103,7 @@ def save_jobs(
     with db.connect(path) as conn:
         own = {r[0] for r in conn.execute("SELECT id FROM jobs WHERE user_id = ?", (user_id,))}
         if not {int(i) for i in [*removed, *updated]} <= own:
-            raise ValueError("You can only change your own jobs.")
+            raise ValueError(tr("You can only change your own jobs."))
         for job_id in removed:
             conn.execute("DELETE FROM jobs WHERE id = ?", (int(job_id),))
         for job_id, job in updated.items():
@@ -141,7 +142,7 @@ def save_topics(
 
     def clean(name) -> str:
         if _blank(name):
-            raise ValueError("A topic needs a name.")
+            raise ValueError(tr("A topic needs a name."))
         return str(name).strip()
 
     with db.connect(path) as conn:
@@ -155,7 +156,7 @@ def save_topics(
             for name in added:
                 conn.execute("INSERT INTO report_topics (name) VALUES (?)", (clean(name),))
         except sqlite3.IntegrityError:
-            raise ValueError("Two topics cannot have the same name.") from None
+            raise ValueError(tr("Two topics cannot have the same name.")) from None
 
 
 # ---------------------------------------------------------------- reports
@@ -165,7 +166,12 @@ def _part(text, what: str) -> str:
     text = "" if _blank(text) else str(text).strip()
     if len(text) > MAX_LENGTH:
         raise ValueError(
-            f"{what} can be {MAX_LENGTH:,} characters at most; this one is {len(text):,}."
+            tr(
+                "{0} can be {1:,} characters at most; this one is {2:,}.",
+                what,
+                MAX_LENGTH,
+                len(text),
+            )
         )
     return text
 
@@ -176,9 +182,9 @@ def _hours(value) -> float | None:
     try:
         hours = float(value)
     except (TypeError, ValueError):
-        raise ValueError("Hours must be a number.") from None
+        raise ValueError(tr("Hours must be a number.")) from None
     if not 0 <= hours <= 24:
-        raise ValueError("Hours on one line must be between 0 and 24.")
+        raise ValueError(tr("Hours on one line must be between 0 and 24."))
     return hours or None
 
 
@@ -205,46 +211,66 @@ def save_report(
     user_id = int(user_id)
     day = day or date.today()
     stamp = (now or datetime.now()).isoformat(timespec="seconds")
-    admin_note = _part(admin_note, "The note to the admin")
+    admin_note = _part(admin_note, tr("The note to the admin"))
     with db.connect(path) as conn:
         if not conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone():
-            raise ValueError("This user no longer exists.")
+            raise ValueError(tr("This user no longer exists."))
         own_jobs = dict(conn.execute("SELECT id, title FROM jobs WHERE user_id = ?", (user_id,)))
         known_topics = dict(conn.execute("SELECT id, name FROM report_topics"))
         items = []
-        for kind, notes, worked, known, what, missing in (
-            (JOB, jobs or {}, hours or {}, own_jobs, "all jobs",
-             "One of these jobs is no longer in your job list."),
-            (TOPIC, topics or {}, topic_hours or {}, known_topics, "all lines under Work done",
-             "One of these topics is no longer available."),
+        for kind, notes, worked, known, missing, too_many in (
+            (
+                JOB,
+                jobs or {},
+                hours or {},
+                own_jobs,
+                tr(
+                    "One of these jobs is no longer in your job list. Reload the page and "
+                    "try again."
+                ),
+                tr("The hours of all jobs together cannot be more than 24 in a day."),
+            ),
+            (
+                TOPIC,
+                topics or {},
+                topic_hours or {},
+                known_topics,
+                tr("One of these topics is no longer available. Reload the page and try again."),
+                tr(
+                    "The hours of all lines under Work done together cannot be more than 24 "
+                    "in a day."
+                ),
+            ),
         ):
             total = 0.0
             for ref_id in sorted({*notes, *worked}, key=int):
-                text = _part(notes.get(ref_id), "A note")
+                text = _part(notes.get(ref_id), tr("A note"))
                 spent = _hours(worked.get(ref_id))
                 if not text and spent is None:
                     continue
                 if int(ref_id) not in known:
-                    raise ValueError(missing + " Reload the page and try again.")
+                    raise ValueError(missing)
                 name = known[int(ref_id)]
                 if spent is None:
-                    raise ValueError(f"{name}: enter the hours worked, more than 0.")
+                    raise ValueError(tr("{0}: enter the hours worked, more than 0.", name))
                 if not text:
-                    raise ValueError(f"{name}: write a work summary.")
+                    raise ValueError(tr("{0}: write a work summary.", name))
                 items.append((kind, int(ref_id), known[int(ref_id)], text, spent))
                 total += spent or 0
             # Each part on its own: the same hours may be told once by job and once by topic.
             if total > 24:
-                raise ValueError(f"The hours of {what} together cannot be more than 24 in a day.")
+                raise ValueError(too_many)
         old = conn.execute(
             "SELECT id, text, approved FROM reports WHERE user_id = ? AND date = ?",
             (user_id, day.isoformat()),
         ).fetchone()
         if old and old[2]:
-            raise ValueError("The admin has approved this report, so it can no longer be changed.")
+            raise ValueError(tr(
+                "The admin has approved this report, so it can no longer be changed.",
+            ))
         # A report from before the parts existed still counts as saying something.
         if not items and not admin_note and not (old and old[1].strip()):
-            raise ValueError("Write something before handing in the report.")
+            raise ValueError(tr("Write something before handing in the report."))
         if old:
             report_id = old[0]
             conn.execute(
@@ -278,7 +304,7 @@ def set_approved(
             "UPDATE reports SET approved = ? WHERE id = ?", (stamp, int(report_id))
         ).rowcount
     if not done:
-        raise ValueError("This report no longer exists.")
+        raise ValueError(tr("This report no longer exists."))
 
 
 def load_reports(

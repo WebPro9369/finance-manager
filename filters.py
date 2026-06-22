@@ -9,30 +9,32 @@ from typing import Callable
 import pandas as pd
 
 import db
+from i18n import later, tr
 
-NO_NAME = "(no name)"
+NO_NAME = later("(no name)")
 
-# What the Sort box offers: label -> (column, ascending).
+# What the Sort box offers: label -> (column, ascending). The labels, like the other
+# constants here, are English keys; the pages show them through tr().
 SORTS = {
-    "Date ↑ oldest first": ("date", True),
-    "Date ↓ newest first": ("date", False),
-    "Cycle ↑": ("cycle", True),
-    "Cycle ↓": ("cycle", False),
-    "Name A→Z": ("name", True),
-    "Name Z→A": ("name", False),
-    "Content A→Z": ("content", True),
-    "Content Z→A": ("content", False),
-    "Income ↑ smallest first": ("income", True),
-    "Income ↓ largest first": ("income", False),
-    "Outcome ↑ smallest first": ("outcome", True),
-    "Outcome ↓ largest first": ("outcome", False),
+    later("Date ↑ oldest first"): ("date", True),
+    later("Date ↓ newest first"): ("date", False),
+    later("Cycle ↑"): ("cycle", True),
+    later("Cycle ↓"): ("cycle", False),
+    later("Name A→Z"): ("name", True),
+    later("Name Z→A"): ("name", False),
+    later("Content A→Z"): ("content", True),
+    later("Content Z→A"): ("content", False),
+    later("Income ↑ smallest first"): ("income", True),
+    later("Income ↓ largest first"): ("income", False),
+    later("Outcome ↑ smallest first"): ("outcome", True),
+    later("Outcome ↓ largest first"): ("outcome", False),
 }
 DEFAULT_SORT = next(iter(SORTS))
 
 _NUMBER = r"\d+(?:\.\d+)?"
 _COMPARE = re.compile(rf"^(>=|<=|>|<|=)?({_NUMBER})$")
 _RANGE = re.compile(rf"^({_NUMBER})-({_NUMBER})$")
-AMOUNT_HELP = "A number (53), a comparison (>100, <=50) or a range (100-500)."
+AMOUNT_HELP = later("A number (53), a comparison (>100, <=50) or a range (100-500).")
 
 
 def amount_test(text: str | None) -> Callable[[pd.Series], pd.Series] | None:
@@ -55,7 +57,7 @@ def amount_test(text: str | None) -> Callable[[pd.Series], pd.Series] | None:
             "<=": lambda amounts: amounts <= number,
             "=": lambda amounts: (amounts - number).abs() < 0.005,
         }[operator]
-    raise ValueError(f"{text!r} is not an amount filter. {AMOUNT_HELP}")
+    raise ValueError(tr("{0!r} is not an amount filter. {1}", text, tr(AMOUNT_HELP)))
 
 
 def apply(
