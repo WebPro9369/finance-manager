@@ -3,6 +3,11 @@
 # while the page keeps running the old code.
 runOnSave = true
 
+[client]
+# No "Deploy" button and no developer menu in the corner: the people using the app are
+# not its developers.
+toolbarMode = "minimal"
+
 # One calm accent for buttons, selected options, filter tags and focus rings. It is set
 # for the light and the dark look separately so the app keeps following the computer's
 # light/dark setting (a plain [theme] section would pin it to light).

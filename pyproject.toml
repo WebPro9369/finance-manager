@@ -1,14 +1,17 @@
 [project]
 name = "finance-manager"
 version = "0.1.0"
-description = "Personal finance ledger with multiple report views"
+description = "Team Hub: a team's finance ledger and daily reports"
 requires-python = ">=3.11"
 dependencies = [
     "anthropic>=2.24.0",
     "openpyxl>=3.1",
     "pandas>=2.2",
     "pillow>=10",
-    "streamlit>=1.40",
+    # Kept to one release line on purpose: the ledger's merged cells, its scrolling and the
+    # sum of the selected cells lean on how this version draws its table. Try a newer one
+    # on a copy before moving this.
+    "streamlit>=1.68,<1.69",
 ]
 
 [dependency-groups]
