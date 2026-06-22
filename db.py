@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires TEXT NOT NULL                       -- ISO date-time
 );
+CREATE TABLE IF NOT EXISTS reports (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    date    TEXT NOT NULL,                      -- ISO YYYY-MM-DD: the day the report is for
+    text    TEXT NOT NULL,
+    updated TEXT NOT NULL,                      -- ISO date-time it was last handed in
+    UNIQUE (user_id, date)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -579,10 +587,15 @@ def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
     # A row that says nothing about the address leaves it as it is.
     address = _address(user) if "address" in user else old_address
     other = conn.execute(
-        "SELECT name FROM users WHERE name = ? AND id != ?", (name, int(user_id))
+        "SELECT name, id FROM users WHERE name = ? AND id != ?", (name, int(user_id))
     ).fetchone()
     if other:
         conn.execute("UPDATE entries SET name = ? WHERE name = ?", (other[0], old))
+        # Their daily reports move too, except on days the kept user already has one.
+        conn.execute(
+            "UPDATE OR IGNORE reports SET user_id = ? WHERE user_id = ?", (other[1], int(user_id))
+        )
+        conn.execute("DELETE FROM reports WHERE user_id = ?", (int(user_id),))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
         conn.execute("DELETE FROM users WHERE id = ?", (int(user_id),))
         return
@@ -607,6 +620,7 @@ def _delete_user(conn: sqlite3.Connection, user_id: int) -> None:
             "removed. Delete or reassign those entries first."
         )
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
+    conn.execute("DELETE FROM reports WHERE user_id = ?", (int(user_id),))
     conn.execute("DELETE FROM users WHERE id = ?", (int(user_id),))
 
 
