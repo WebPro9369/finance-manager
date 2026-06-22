@@ -55,40 +55,50 @@ def page(path: str, title: str, icon: str, default: bool = False) -> st.Page:
 
 
 # Each role gets only the pages it may open; the pages check the role again themselves.
+# The bar has up to three menus (the finances, the reports, the admin's setup) and, last,
+# one under the person's own name. Pages outside a menu would be put before the menus.
+me = page("views/account.py", tr("Account"), "account_circle")
 if access.is_admin(account):
-    pages = [
-        page("views/finances.py", tr("Finances"), "account_balance_wallet", default=True),
-        page("views/summary.py", tr("Summary"), "table_chart"),
-        page("views/cycle.py", tr("Cycle breakdown"), "calendar_month"),
-        page("views/reports.py", tr("Reports"), "description"),
-        page("views/jobs.py", tr("Jobs"), "work"),
-    ]
-    # The pages the admin sets the app up with share one menu, to keep the bar short.
-    setup = [
-        page("views/users.py", tr("Users"), "group"),
-        page("views/teams.py", tr("Teams"), "groups"),
-        page("views/contents.py", tr("Contents"), "label"),
-        page("views/wording.py", tr("Wording"), "translate"),
-        page("views/settings.py", tr("Settings"), "settings"),
-    ]
+    menu = {
+        tr("Finances"): [
+            page("views/finances.py", tr("Ledger"), "account_balance_wallet", default=True),
+            page("views/summary.py", tr("Summary"), "table_chart"),
+            page("views/cycle.py", tr("Cycle breakdown"), "calendar_month"),
+        ],
+        tr("Reports"): [
+            page("views/reports.py", tr("Daily reports"), "description"),
+            page("views/jobs.py", tr("Jobs"), "work"),
+        ],
+        tr("Setup"): [
+            page("views/users.py", tr("Users"), "group"),
+            page("views/teams.py", tr("Teams"), "groups"),
+            page("views/contents.py", tr("Contents"), "label"),
+            page("views/wording.py", tr("Wording"), "translate"),
+            page("views/settings.py", tr("Settings"), "settings"),
+        ],
+        account["name"]: [me],
+    }
 elif access.manages_team(account):
-    pages = [
-        page("views/finances.py", tr("Team records"), "account_balance_wallet", default=True),
-        page("views/summary.py", tr("Summary"), "table_chart"),
-        page("views/cycle.py", tr("Cycle breakdown"), "calendar_month"),
-        page("views/my_team.py", tr("My team"), "groups"),
-        page("views/my_report.py", tr("My report"), "edit_note"),
-        page("views/my_jobs.py", tr("My jobs"), "work"),
-        page("views/reports.py", tr("Team reports"), "description"),
-    ]
+    menu = {
+        tr("Finances"): [
+            page("views/finances.py", tr("Team records"), "account_balance_wallet", default=True),
+            page("views/summary.py", tr("Summary"), "table_chart"),
+            page("views/cycle.py", tr("Cycle breakdown"), "calendar_month"),
+        ],
+        tr("Reports"): [
+            page("views/my_report.py", tr("My report"), "edit_note"),
+            page("views/my_jobs.py", tr("My jobs"), "work"),
+            page("views/reports.py", tr("Team reports"), "description"),
+        ],
+        account["name"]: [page("views/my_team.py", tr("My team"), "groups"), me],
+    }
 else:
     # A normal user sees nothing of the finances: only their daily report.
-    pages = [
+    menu = [
         page("views/my_report.py", tr("My report"), "edit_note", default=True),
         page("views/my_jobs.py", tr("My jobs"), "work"),
+        page("views/account.py", account["name"], "account_circle"),
     ]
-pages.append(page("views/account.py", account["name"], "account_circle"))
-menu = {"": pages, tr("Setup"): setup} if access.is_admin(account) else pages
 
 # Before the page runs: a page may stop early, and the login cookie must still be kept.
 auth.sync_cookie()
