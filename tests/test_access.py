@@ -130,3 +130,15 @@ def test_manager_works_only_in_the_active_cycle():
         access.check_ledger_changes(manager, USERS, {1, 2}, [], {2: row("An", cycle="12/2026")}, [], **ok)
     # the admin is not held by any of it
     access.check_ledger_changes(account("Boss", "admin"), USERS, set(), [row("An", cycle="10/2026")], {1: row("An", cycle="12/2026")}, [1], **ok)
+
+
+def test_hidden_people_are_left_out_with_their_records():
+    users = USERS.assign(shown=[True, False, True, True])
+    entries = pd.DataFrame({"name": ["An", "Binh", "", "Chi"], "income": [1, 2, 3, 4]})
+    assert access.only_shown(users)["name"].tolist() == ["An", "Chi", "Dung"]
+    shown, kept = access.only_shown(users, entries)
+    assert shown["name"].tolist() == ["An", "Chi", "Dung"]
+    assert kept["name"].tolist() == ["An", "", "Chi"]  # records without a name stay
+    # nobody hidden, or an older table without the column: nothing changes
+    assert access.only_shown(USERS) is USERS
+    assert len(access.only_shown(users.assign(shown=True), entries)[1]) == 4

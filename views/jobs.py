@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+import access
 import db
 import reports
 from ui import DATE_FORMAT, MONEY, require_admin
@@ -19,8 +20,10 @@ st.caption(
     )
 )
 
-users = db.load_users()
+# People the admin has hidden are not listed here.
+users = access.only_shown(db.load_users())
 jobs = reports.load_jobs()
+jobs = jobs[jobs["name"].isin(users["name"])]
 
 ALL = tr("All teams")
 team_col, _ = st.columns([1, 4])

@@ -23,9 +23,12 @@ if not (access.is_admin(account) or access.manages_team(account)):
     st.stop()
 
 admin = access.is_admin(account)
-users = db.load_users()
-# None for the admin: everyone. A manager is held to the members of their own team.
+# People the admin has hidden are not listed here, neither their reports nor as missing.
+users = access.only_shown(db.load_users())
+# The admin sees everyone who is shown. A manager is held to the members of their own team.
 names = access.visible_names(account, users)
+if names is None:
+    names = users["name"].tolist()
 
 APPROVED, WAITING, MISSING = "🟢 " + tr("Approved"), "🟡 " + tr("Waiting"), "⚪ " + tr("Missing")
 PREVIEW = 90  # characters of a report shown in the table

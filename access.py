@@ -42,6 +42,19 @@ def visible_names(account: dict, users: pd.DataFrame) -> list[str] | None:
     return [account["name"]]
 
 
+def only_shown(users: pd.DataFrame, entries: pd.DataFrame | None = None):
+    """Leave out the people the admin has hidden (Users page, "Shown" unticked).
+
+    Returns the users still shown; given `entries` too, returns (users, entries) with
+    the hidden people's records dropped as well. Records without a name stay.
+    """
+    if "shown" not in users or users["shown"].all():
+        return users if entries is None else (users, entries)
+    hidden = set(users[~users["shown"]]["name"])
+    users = users[users["shown"]]
+    return users if entries is None else (users, entries[~entries["name"].isin(hidden)])
+
+
 def visible_entries(account: dict, entries: pd.DataFrame, users: pd.DataFrame) -> pd.DataFrame:
     """The records this account may see. A manager sees those of their team's members,
     and none of a cycle before the one the team was organized in (account["team_since"])."""

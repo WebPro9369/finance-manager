@@ -397,3 +397,16 @@ def test_an_entry_needs_an_income_or_an_outcome(path):
     with pytest.raises(ValueError, match="income or an outcome"):
         db.update_entry(entry_id, entry(income=0, outcome=0) | {"outcome": 0}, path)
     assert db.load_entries(path)["income"].tolist() == [5]
+
+
+def test_users_are_shown_until_the_admin_hides_them(tmp_path):
+    p = tmp_path / "test.db"
+    db.save_users([], {}, [{"name": "An"}, {"name": "Binh", "shown": False}], p)
+    users = db.load_users(p).set_index("name")
+    assert users["shown"].to_dict() == {"An": True, "Binh": False}
+    ids = users["id"].to_dict()
+    # a change that says nothing about it keeps it; one that does, sets it
+    db.save_users([], {ids["Binh"]: {"name": "Binh B"}, ids["An"]: {"name": "An", "shown": False}}, [], p)
+    assert db.load_users(p).set_index("name")["shown"].to_dict() == {"An": False, "Binh B": False}
+    db.save_users([], {ids["An"]: {"name": "An", "shown": True}}, [], p)
+    assert bool(db.load_users(p).set_index("name").at["An", "shown"])

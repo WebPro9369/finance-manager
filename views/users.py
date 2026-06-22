@@ -15,7 +15,7 @@ from i18n import tr
 
 require_admin()
 
-FIELDS = ["name", "birthday", "team", "role", "address"]
+FIELDS = ["name", "birthday", "team", "role", "address", "shown"]
 
 st.title(tr("Users"))
 st.caption(
@@ -28,8 +28,10 @@ st.caption(
         "sees and changes everything, a team manager sees their own team, a user sees nothing of "
         "the finances, only their own daily report. Address ties someone to a computer: with a "
         "network address there (like 192.168.1.20, or several separated by commas), they can log "
-        "in and work only from it; left empty, any computer will do. Someone can log in once "
-        "they have a password, set below.",
+        "in and work only from it; left empty, any computer will do. Untick Shown to leave "
+        "someone out of the Summary, the Cycle breakdown, the daily reports and the Jobs list; "
+        "their records stay in the ledger. Someone can log in once they have a password, set "
+        "below.",
     )
 )
 
@@ -69,6 +71,15 @@ edited = st.data_editor(
                 "The network address this person may log in from: one like 192.168.1.20, a range "
                 "like 192.168.1.0/24, or several separated by commas. Empty: any. An admin can "
                 "always log in on the computer that runs the app.",
+            ),
+        ),
+        "shown": st.column_config.CheckboxColumn(
+            tr("Shown"),
+            default=True,
+            help=tr(
+                "Unticked: this person is left out of the Summary, the Cycle breakdown, the "
+                "daily reports and the Jobs list. Their records stay in the ledger, and they "
+                "can still log in.",
             ),
         ),
         "login": st.column_config.CheckboxColumn(

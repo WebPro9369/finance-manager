@@ -66,7 +66,8 @@ CREATE TABLE IF NOT EXISTS users (
     role     TEXT NOT NULL DEFAULT 'user',      -- admin, manager or user
     password TEXT,                              -- scrypt hash; NULL means they cannot log in
     device   TEXT,                              -- SHA-256 of the id of their one registered device
-    address  TEXT                               -- network addresses they may log in from; NULL: any
+    address  TEXT,                              -- network addresses they may log in from; NULL: any
+    shown    INTEGER NOT NULL DEFAULT 1         -- 0: left out of the finance tables and the reports
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token   TEXT PRIMARY KEY,                   -- SHA-256 of the token kept in the browser
@@ -151,6 +152,8 @@ def connect(path: Path | str | None = None):
             conn.execute("ALTER TABLE users ADD COLUMN device TEXT")
         if "address" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN address TEXT")
+        if "shown" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN shown INTEGER NOT NULL DEFAULT 1")
         if "organized" not in {r[1] for r in conn.execute("PRAGMA table_info(teams)")}:
             conn.execute("ALTER TABLE teams ADD COLUMN organized TEXT")
         # Jobs tables from before the tech stack and platform were added.
@@ -586,12 +589,13 @@ def load_users(path: Path | str | None = None) -> pd.DataFrame:
     """Users sorted by name: birthday (datetime64, NaT if unset), team name, role,
     whether they have a password (`login`), whether a device is registered to them
     (`device`), the network addresses they may log in from (`address`, None for any),
-    and their entry count."""
+    whether they are listed in the finance tables and the reports (`shown`), and their
+    entry count."""
     with connect(path) as conn:
         df = pd.read_sql_query(
             "SELECT u.id, u.name, u.birthday, t.name AS team, u.role,"
             " u.password IS NOT NULL AS login, u.device IS NOT NULL AS device, u.address,"
-            " COUNT(e.id) AS entries"
+            " u.shown, COUNT(e.id) AS entries"
             " FROM users u LEFT JOIN teams t ON t.id = u.team_id"
             " LEFT JOIN entries e ON e.name = u.name"
             " GROUP BY u.id ORDER BY u.name COLLATE NOCASE",
@@ -601,6 +605,7 @@ def load_users(path: Path | str | None = None) -> pd.DataFrame:
     df["team"] = df["team"].astype("object")
     df["login"] = df["login"].astype(bool)
     df["device"] = df["device"].astype(bool)
+    df["shown"] = df["shown"].astype(bool)
     df["address"] = pd.Series(
         [
             ", ".join(network.show(rule) for rule in value.split()) if isinstance(value, str) else None
@@ -657,12 +662,19 @@ def _user_fields(conn: sqlite3.Connection, user: dict) -> tuple[str, str | None,
     return name, birthday, team_id
 
 
+def _shown(user: dict, default: int = 1) -> int:
+    """Whether a user row asks to be listed; a row that says nothing keeps `default`."""
+    value = user.get("shown")
+    return int(default) if _blank(value) else int(bool(value))
+
+
 def _add_user(conn: sqlite3.Connection, user: dict) -> None:
     name, birthday, team_id = _user_fields(conn, user)
     try:
         conn.execute(
-            "INSERT INTO users (name, birthday, team_id, role, address) VALUES (?, ?, ?, ?, ?)",
-            (name, birthday, team_id, _role(user), _address(user)),
+            "INSERT INTO users (name, birthday, team_id, role, address, shown)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (name, birthday, team_id, _role(user), _address(user), _shown(user)),
         )
     except sqlite3.IntegrityError:
         raise ValueError(tr("User {0!r} already exists", name)) from None
@@ -675,8 +687,8 @@ def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
     to the other, who keeps their own details and login, and this user is removed.
     """
     name, birthday, team_id = _user_fields(conn, user)
-    old, old_role, old_address = conn.execute(
-        "SELECT name, role, address FROM users WHERE id = ?", (int(user_id),)
+    old, old_role, old_address, old_shown = conn.execute(
+        "SELECT name, role, address, shown FROM users WHERE id = ?", (int(user_id),)
     ).fetchone()
     # A row that says nothing about the address leaves it as it is.
     address = _address(user) if "address" in user else old_address
@@ -696,9 +708,17 @@ def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
         return
     try:
         conn.execute(
-            "UPDATE users SET name = ?, birthday = ?, team_id = ?, role = ?, address = ?"
-            " WHERE id = ?",
-            (name, birthday, team_id, _role(user, old_role), address, int(user_id)),
+            "UPDATE users SET name = ?, birthday = ?, team_id = ?, role = ?, address = ?,"
+            " shown = ? WHERE id = ?",
+            (
+                name,
+                birthday,
+                team_id,
+                _role(user, old_role),
+                address,
+                _shown(user, old_shown),
+                int(user_id),
+            ),
         )
     except sqlite3.IntegrityError:
         raise ValueError(tr("User {0!r} already exists", name)) from None
@@ -746,7 +766,8 @@ def save_users(
     """Apply a batch of user changes by user id. If any one is invalid, none are applied.
 
     User rows are dicts with `name`, and optionally `birthday`, `team` (a team name),
-    `role` and `address` (the network addresses they may log in from; empty for any). The last admin who can log in cannot be removed or given another role.
+    `role`, `address` (the network addresses they may log in from; empty for any) and
+    `shown` (False leaves them out of the finance tables and the reports). The last admin who can log in cannot be removed or given another role.
     """
     with connect(path) as conn:
         had_admin = _admin_count(conn) > 0

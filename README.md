@@ -48,6 +48,11 @@ SQLite file.
 | Team manager | Their own team's records, members and daily reports | Their team's records in the active cycle, their own daily report |
 | User | Only their own daily reports, nothing of the finances | Their own daily report and password |
 
+On the **Users** page the admin can untick **Shown** for someone, which leaves them
+out of the Summary, the Cycle breakdown, the daily reports and the Jobs list.
+Their records stay in the ledger, so the balance still adds up, and they can
+still log in.
+
 On the **Teams** page the admin can set the cycle a team was organized in. Its team
 manager then sees no finance records of earlier cycles, in the ledger, the
 Summary and the Cycle breakdown. Left empty, they see all of their team's records.

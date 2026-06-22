@@ -90,7 +90,8 @@ def team_filter(entries: pd.DataFrame, container=st) -> tuple[pd.DataFrame, list
 
     Only an admin gets to pick. A team manager is held to their own team.
     """
-    users = db.load_users()
+    # People the admin has hidden are left out of these tables, and so is their money.
+    users, entries = access.only_shown(db.load_users(), entries)
     account = auth.account()
     if not access.is_admin(account):
         if not access.manages_team(account):
