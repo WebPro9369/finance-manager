@@ -27,9 +27,15 @@ SQLite file.
   before adding a name or content that looks like a typo of an existing one.
 - **Summary tables.** A summary per person and cycle, and a breakdown of one cycle
   by content, both filterable by team.
-- **Daily reports.** Each user and team manager writes one report a day and can
-  change it until the day ends. Team managers read their team's reports and the
-  admin reads everyone's, with a list of who has not handed one in.
+- **Daily reports.** Each user and team manager hands in one report a day and can
+  change it until the day ends. It has three parts: hours and a summary for each of their jobs,
+  hours and a summary of other work under topics from the admin's list, and a note only the admin
+  reads. Team managers read their team's reports and the admin reads everyone's,
+  with a list of who has not handed one in. The admin approves reports; an
+  approved report can no longer be changed. Everyone picks a day to read the
+  reports of that day.
+- **Jobs.** People keep their own list of jobs (title, platform, tech stack, salary, start date). The
+  admin sees everyone's; team managers see job titles in reports, not salaries.
 - **Logins with three roles**, each account tied to one device.
 
 ## Roles
@@ -146,7 +152,7 @@ uv run pytest
 | `auth.py` | Login, sessions and device registration |
 | `backup.py` | Daily and manual copies of the database |
 | `network.py` | The list of network addresses allowed to open the app |
-| `reports.py` | Daily reports: one per user and day |
+| `reports.py` | Daily reports, people's jobs and the report topics |
 | `excel_import.py` | Reading and checking Excel sheets |
 | `filters.py` | Ledger filters and sorting |
 | `summary.py` | The numbers behind the two report pages |
