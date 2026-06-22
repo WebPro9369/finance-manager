@@ -14,7 +14,7 @@ from ui import DATE_FORMAT, require_admin
 
 require_admin()
 
-FIELDS = ["name", "birthday", "team", "role"]
+FIELDS = ["name", "birthday", "team", "role", "address"]
 
 st.title("Users")
 st.caption(
@@ -24,7 +24,10 @@ st.caption(
     "one to the exact name of the other: their records move over and the renamed one "
     "disappears. Then press Save. Role decides what someone sees once they log in: an "
     "admin sees and changes everything, a team manager sees their own team, a user sees only "
-    "their own records. Someone can log in once they have a password, set below."
+    "their own records. Address ties someone to a computer: with a network address there "
+    "(like 192.168.1.20, or several separated by commas), they can log in and work only "
+    "from it; left empty, any computer will do. Someone can log in once they have a "
+    "password, set below."
 )
 
 users = db.load_users()
@@ -53,6 +56,12 @@ edited = st.data_editor(
             required=True,
             format_func=access.ROLE_LABELS.get,
             help="Admin: everything. Team manager: their own team. User: their own records.",
+        ),
+        "address": st.column_config.TextColumn(
+            "Address",
+            help="The network address this person may log in from: one like 192.168.1.20, "
+            "a range like 192.168.1.0/24, or several separated by commas. Empty: any. "
+            "An admin can always log in on the computer that runs the app.",
         ),
         "login": st.column_config.CheckboxColumn(
             "Can log in", help="Ticked once the person has a password. Set it below."
