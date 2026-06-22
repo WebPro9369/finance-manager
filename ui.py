@@ -158,3 +158,73 @@ def screenshot_preview(name: str) -> str | None:
     if not path.exists():
         return None
     return _thumbnail(str(path), path.stat().st_mtime)  # modified time refreshes the cache
+
+
+# One daily report, drawn as small tables: a row per job and per topic line.
+REPORT_STYLE = """
+<style>
+.report { font-size: 0.88rem; line-height: 1.4; }
+.report table { border-collapse: collapse; width: 100%; margin: 0 0 0.9rem; table-layout: fixed; }
+.report caption {
+  caption-side: top; text-align: left; padding: 0 0 0.3rem;
+  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  opacity: 0.6;
+}
+.report caption b { float: right; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.report td { padding: 0.4rem 0.6rem; vertical-align: top; border-top: 1px solid rgba(128, 128, 128, 0.25); }
+.report tr:last-child td { border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
+.report td.what { width: 30%; font-weight: 600; overflow-wrap: anywhere; }
+.report td.hours {
+  width: 4.2rem; text-align: right; white-space: nowrap;
+  font-variant-numeric: tabular-nums; color: #3D7DD8; font-weight: 600;
+}
+.report td.text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.report .plain { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 0.9rem; }
+.report .note {
+  white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 0.4rem;
+  padding: 0.5rem 0.7rem; border-left: 3px solid #3D7DD8; border-radius: 0 0.4rem 0.4rem 0;
+  background: rgba(61, 125, 216, 0.12);
+}
+.report .note b {
+  display: block; font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase;
+  opacity: 0.7; margin-bottom: 0.15rem;
+}
+</style>
+"""
+
+
+def hours_text(value) -> str:
+    """Hours as people say them: 3.5 h, 2 h; empty when there are none."""
+    return "" if pd.isna(value) or not value else f"{value:g} h"
+
+
+def report_html(report, items: pd.DataFrame, with_admin_note: bool) -> str:
+    """One daily report as HTML: `report` is a row of reports.load_reports(), `items` the
+    rows of reports.load_items() that belong to it. The note to the admin is included
+    only for the admin and the person who wrote it."""
+    import reports
+    from html import escape
+
+    def part(heading: str, kind: str) -> str:
+        notes = items[items["kind"] == kind]
+        if notes.empty:
+            return ""
+        rows = "".join(
+            f'<tr><td class="what">{escape(note.title)}</td>'
+            f'<td class="hours">{hours_text(note.hours)}</td>'
+            f'<td class="text">{escape(note.text)}</td></tr>'
+            for note in notes.itertuples()
+        )
+        total = hours_text(notes["hours"].sum())
+        return f"<table><caption>{heading}<b>{total}</b></caption>{rows}</table>"
+
+    html = part("Jobs", reports.JOB) + part("Work done", reports.TOPIC)
+    if report.text.strip():  # a report from before the parts existed
+        html += f'<div class="plain">{escape(report.text)}</div>'
+    if with_admin_note and report.admin_note.strip():
+        html += f'<div class="note"><b>Note to the admin</b>{escape(report.admin_note)}</div>'
+    return f'{REPORT_STYLE}<div class="report">{html}</div>'
+
+
+def show_report(report, items: pd.DataFrame, with_admin_note: bool) -> None:
+    st.html(report_html(report, items, with_admin_note))
