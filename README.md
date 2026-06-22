@@ -122,6 +122,11 @@ list lets every computer in, and the computer that runs the app is always let in
 a wrong list can be fixed from there. Behind a reverse proxy the app sees the proxy's
 address, so apply the restriction in the proxy instead.
 
+A single person can also be tied to a computer: give them an address in the
+**Address** column of the Users page, and they can log in and work only from it.
+This adds to the one-device rule; someone with no address can use any computer on
+the allowed list. An admin can always log in on the computer that runs the app.
+
 ## Development
 
 ```bash
