@@ -29,7 +29,6 @@ def checked(data: bytes, path):
         db.list_users(path),
         db.list_contents(path),
         db.load_entries(path),
-        name_optional=db.name_optional_contents(path),
     )
 
 
@@ -92,13 +91,14 @@ def test_errors_name_the_excel_row(path):
     )
     db.add_content("sent to DS", path, name_optional=True)
     result = checked(data, path)
-    assert [r["name"] for r in result.rows] == ["An", ""]  # that content allows no name
+    assert [r["name"] for r in result.rows] == ["An", "", ""]  # an import may leave the name out
     assert result.new_users == []
-    assert [e.split(":")[0] for e in result.errors] == [
-        "Row 3", "Row 4", "Row 5", "Row 6", "Row 7", "Row 9"
-    ]
-    assert "Name is required" in result.errors[4] and "Content is required" in result.errors[5]
-    assert len(db.import_entries(result.rows, path)) == 2 and db.list_users(path) == ["An"]
+    assert [e.split(":")[0] for e in result.errors] == ["Row 3", "Row 4", "Row 5", "Row 6", "Row 9"]
+    assert "Content is required" in result.errors[4]
+    assert db.name_optional_contents(path) == {"sent to ds"}
+    assert len(db.import_entries(result.rows, path)) == 3 and db.list_users(path) == ["An"]
+    # the content of the row without a name now allows that, so the row can be edited later
+    assert db.name_optional_contents(path) == {"sent to ds", "salary"}
 
 
 def test_missing_required_column_and_bad_file():

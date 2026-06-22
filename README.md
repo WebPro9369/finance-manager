@@ -129,7 +129,7 @@ names; their order does not matter.
 | --- | --- | --- |
 | Date | Yes | Any common format: `03/05/2026`, `2026-05-03`, `3 May 2026`… |
 | Content | Yes | New values are added to the Contents list |
-| Name | Depends | Not needed for contents that allow an empty name |
+| Name | No | Left empty, the row's content is set to allow an empty name |
 | Income, Outcome | One of them | Must be more than 0 |
 | Cycle | No | Left empty, the month of the date is used |
 | Extra | No | Free text |

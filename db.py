@@ -305,10 +305,12 @@ def name_optional_contents(path: Path | str | None = None) -> set[str]:
         return _name_optional(conn)
 
 
-def clean_entry(entry: dict, name_optional: set[str]) -> dict:
-    """Validate one entry without saving it. `name_optional` is name_optional_contents()."""
+def clean_entry(entry: dict, name_optional: set[str] | None) -> dict:
+    """Validate one entry without saving it. `name_optional` is name_optional_contents();
+    None skips the name rule, as an import does."""
     cleaned = _clean(entry)
-    _check_name(cleaned, name_optional)
+    if name_optional is not None:
+        _check_name(cleaned, name_optional)
     return cleaned
 
 
@@ -947,7 +949,9 @@ def add_entry(entry: dict, path: Path | str | None = None) -> int:
 def import_entries(entries: list[dict], path: Path | str | None = None) -> list[int]:
     """Add many entries at once, all or nothing.
 
-    Unlike add_entry, names and contents that are not in the lists yet are added to them.
+    Unlike add_entry, names and contents that are not in the lists yet are added to them,
+    and a row may have no name: its content is then set to allow that, so the row can
+    still be edited afterwards.
     """
     cleaned = [_clean(entry) for entry in entries]
     with connect(path) as conn:
@@ -963,7 +967,10 @@ def import_entries(entries: list[dict], path: Path | str | None = None) -> list[
                 _add_content(conn, e["content"])
             e["name"] = _user_name(conn, e["name"])
             e["content"] = _content_name(conn, e["content"])
-            _check_name(e, _name_optional(conn))
+            if not e["name"]:
+                conn.execute(
+                    "UPDATE contents SET name_optional = 1 WHERE name = ?", (e["content"],)
+                )
             cur = conn.execute(
                 f"INSERT INTO entries ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})",
                 [e[c] for c in COLUMNS],

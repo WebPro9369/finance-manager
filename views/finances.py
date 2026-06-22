@@ -614,8 +614,8 @@ def import_dialog(unsaved: bool) -> None:
     st.caption(
         tr(
             "Pick an .xlsx file with a row of column names: Cycle, Date, Name, Content, Income, "
-            "Outcome, Extra. Date and Content are required, and Name too unless the content is "
-            "one that allows no name (set on the Contents page). Every row needs an income or an "
+            "Outcome, Extra. Date and Content are required; Name can be left empty, and that "
+            "content is then set to allow entries without a name. Every row needs an income or an "
             "outcome above 0. A Balance column is ignored because balance is calculated. Leave "
             "Cycle empty to use the month of the date. Dates can be in any common format "
             "(03/05/2026, 05/03/2026, 2026-05-03, 3 May 2026…). A cell merged down several rows "
@@ -646,7 +646,7 @@ def import_dialog(unsaved: bool) -> None:
             horizontal=True,
         )
         dayfirst = bool(order)
-    known = (db.list_users(), db.list_contents(), entries, dayfirst, db.name_optional_contents())
+    known = (db.list_users(), db.list_contents(), entries, dayfirst)
     result = excel_import.check(table, *known)
 
     # Names and contents that are not in the lists but look like a typo of one that is:

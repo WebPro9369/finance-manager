@@ -245,13 +245,13 @@ def check(
     contents: list[str],
     existing: pd.DataFrame,
     dayfirst: bool | None = None,
-    name_optional: set[str] | frozenset[str] = frozenset(),
     use_users: dict[str, str] | None = None,
     use_contents: dict[str, str] | None = None,
 ) -> Checked:
     """Validate every row. Names and contents not yet in the lists are reported as new.
 
-    name_optional is db.name_optional_contents(): the contents whose rows may have no name.
+    A row may have no name, whatever its content: importing it sets that content to
+    allow entries without a name.
 
     A new name or content that looks like a typo of a known one is listed in
     similar_users / similar_contents. use_users / use_contents say what to do about
@@ -286,7 +286,7 @@ def check(
                     "outcome": _amount(row["outcome"], tr("Outcome")),
                     "extra": row["extra"],
                 },
-                set(name_optional),
+                None,  # no name rule on import
             )
         except (ValueError, TypeError) as err:
             result.errors.append(tr("Row {0}: {1}", number, err))
