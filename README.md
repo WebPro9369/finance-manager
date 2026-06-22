@@ -36,6 +36,8 @@ SQLite file.
   reports of that day.
 - **Jobs.** People keep their own list of jobs (title, platform, tech stack, salary, start date). The
   admin sees everyone's; team managers see job titles in reports, not salaries.
+- **Languages.** The admin adds languages and translates every text of the app,
+  its name, menus and buttons included, and chooses the language the app is shown in.
 - **Logins with three roles**, each account tied to one device.
 
 ## Roles
@@ -48,6 +50,43 @@ SQLite file.
 
 The first device an account logs in from becomes its only device. The admin can
 reset this on the Users page when someone changes phone or computer.
+
+## Languages and wording
+
+The app is written in English. On the **Wording** page the admin:
+
+- adds a language under **Languages**. Its texts are translated automatically, and
+  the admin then reads them through and corrects what is not right. A text left
+  empty is shown in English;
+- chooses the **app language**: the whole app is shown in it for everyone, the
+  login screen included;
+- rewords English itself by choosing English as the language. That is how the
+  app's name, "Team Hub", is changed;
+- downloads the texts as an Excel file, fills it in, and uploads it again, which
+  is quicker than typing several hundred texts in the browser.
+
+Marks like `{0}` in a text stand for a value that is filled in, such as a name or
+a number. A translation keeps the marks of its English text, in any order; one
+that drops a mark is refused.
+
+What people type themselves is not translated: names, teams, contents, report
+topics and the reports.
+
+### Automatic translation
+
+A new language is translated by the [Claude API](https://platform.claude.com/docs),
+with the model named in `translate.py`. The server needs internet access and an
+API key in its environment before the app is started:
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...     # Windows PowerShell: $env:ANTHROPIC_API_KEY = "sk-ant-..."
+```
+
+Only the app's own texts are sent, never anything people typed into it. A whole
+language costs well under a dollar. Without a key the language is still added
+and can be typed by hand or uploaded from Excel; **Languages → Fill in empty
+texts** translates what is still empty later on, and never changes a text that
+already has a wording.
 
 ## Getting started
 
@@ -153,9 +192,17 @@ uv run pytest
 | `backup.py` | Daily and manual copies of the database |
 | `network.py` | The list of network addresses allowed to open the app |
 | `reports.py` | Daily reports, people's jobs and the report topics |
+| `i18n.py` | Languages and wording: `tr()`, which every text of the app goes through |
+| `translate.py` | Automatic translation of a language through the Claude API |
 | `excel_import.py` | Reading and checking Excel sheets |
 | `filters.py` | Ledger filters and sorting |
 | `summary.py` | The numbers behind the two report pages |
 | `ui.py` | Shared styles and helpers |
 | `views/` | One file per page |
 | `tests/` | Tests for everything outside the pages |
+
+Every text shown to people is written as `tr("Text")`, or `tr("Text with {0}", value)`
+when a value is filled in. The Wording page reads its list of texts from these
+calls, so a new text shows up there by itself. A text kept in a constant is marked
+with `later("Text")` and shown with `tr(CONSTANT)`; a counted one uses
+`plural(count, "{0} row", "{0} rows")`.
