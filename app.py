@@ -60,11 +60,14 @@ if access.is_admin(account):
         page("views/finances.py", tr("Finances"), "account_balance_wallet", default=True),
         page("views/summary.py", tr("Summary"), "table_chart"),
         page("views/cycle.py", tr("Cycle breakdown"), "calendar_month"),
+        page("views/reports.py", tr("Reports"), "description"),
+        page("views/jobs.py", tr("Jobs"), "work"),
+    ]
+    # The pages the admin sets the app up with share one menu, to keep the bar short.
+    setup = [
         page("views/users.py", tr("Users"), "group"),
         page("views/teams.py", tr("Teams"), "groups"),
         page("views/contents.py", tr("Contents"), "label"),
-        page("views/reports.py", tr("Reports"), "description"),
-        page("views/jobs.py", tr("Jobs"), "work"),
         page("views/wording.py", tr("Wording"), "translate"),
         page("views/settings.py", tr("Settings"), "settings"),
     ]
@@ -85,7 +88,8 @@ else:
         page("views/my_jobs.py", tr("My jobs"), "work"),
     ]
 pages.append(page("views/account.py", account["name"], "account_circle"))
+menu = {"": pages, tr("Setup"): setup} if access.is_admin(account) else pages
 
 # Before the page runs: a page may stop early, and the login cookie must still be kept.
 auth.sync_cookie()
-st.navigation(pages, position="top").run()
+st.navigation(menu, position="top").run()
