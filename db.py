@@ -18,6 +18,7 @@ import pandas as pd
 from PIL import Image, UnidentifiedImageError
 
 import network
+from i18n import later, plural, tr
 
 # FINANCE_DB points the app at another database file, e.g. a throwaway copy for testing.
 DB_PATH = Path(os.environ.get("FINANCE_DB") or Path(__file__).parent / "data" / "finance.db")
@@ -101,6 +102,16 @@ CREATE TABLE IF NOT EXISTS report_items (
     title     TEXT NOT NULL,                    -- its name then, kept if it is later removed
     text      TEXT NOT NULL,
     hours     REAL                              -- hours worked on it that day; NULL if not given
+);
+CREATE TABLE IF NOT EXISTS languages (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE    -- as the admin wrote it; English is built in
+);
+CREATE TABLE IF NOT EXISTS translations (
+    language_id INTEGER NOT NULL REFERENCES languages(id) ON DELETE CASCADE,
+    source      TEXT NOT NULL,                  -- the English text, as in the code
+    text        TEXT NOT NULL,                  -- its wording in that language
+    PRIMARY KEY (language_id, source)
 );
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -207,7 +218,7 @@ def get_active_cycle(path: Path | str | None = None) -> str:
 def set_active_cycle(cycle: str, path: Path | str | None = None) -> None:
     cycle = str(cycle or "").strip()
     if not valid_cycle(cycle):
-        raise ValueError(f"Cycle must be MM/YYYY (e.g. 12/2026), got {cycle!r}")
+        raise ValueError(tr("Cycle must be MM/YYYY (e.g. 12/2026), got {0!r}", cycle))
     with connect(path) as conn:
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('active_cycle', ?)"
@@ -234,19 +245,19 @@ def _clean(entry: dict) -> dict:
     name = "" if _blank(entry.get("name")) else str(entry["name"]).strip()
     d = entry.get("date")
     if _blank(d):
-        raise ValueError("Date is required")
+        raise ValueError(tr("Date is required"))
     d = pd.Timestamp(d).date()
     # An empty cycle means the month of the entry's date.
     cycle = cycle_of(d) if _blank(entry.get("cycle")) else str(entry["cycle"]).strip()
     if not valid_cycle(cycle):
-        raise ValueError(f"Cycle must be MM/YYYY (e.g. 12/2026), got {cycle!r}")
+        raise ValueError(tr("Cycle must be MM/YYYY (e.g. 12/2026), got {0!r}", cycle))
     d = d.isoformat()
 
     def money(key: str) -> float:
         v = entry.get(key)
         v = 0.0 if v is None or pd.isna(v) else round(float(v), 2)
         if v < 0:
-            raise ValueError(f"{key.capitalize()} cannot be negative")
+            raise ValueError(tr("{0} cannot be negative", tr(key.capitalize())))
         return v
 
     def text(key: str) -> str:
@@ -255,10 +266,10 @@ def _clean(entry: dict) -> dict:
 
     content = text("content")
     if not content:
-        raise ValueError("Content is required")
+        raise ValueError(tr("Content is required"))
 
     if not (money("income") or money("outcome")):
-        raise ValueError("Enter an income or an outcome: one of them must be more than 0")
+        raise ValueError(tr("Enter an income or an outcome: one of them must be more than 0"))
 
     return {
         "cycle": cycle,
@@ -275,8 +286,11 @@ def _check_name(entry: dict, name_optional: set[str]) -> None:
     """An entry needs a name unless its content is one that allows going without."""
     if not entry["name"] and entry["content"].casefold() not in name_optional:
         raise ValueError(
-            f"Name is required: content {entry['content']!r} does not allow an entry "
-            "without a name (that is set on the Contents page)"
+            tr(
+                "Name is required: content {0!r} does not allow an entry without a name (that is "
+                "set on the Contents page)",
+                entry['content'],
+            )
         )
 
 
@@ -307,7 +321,7 @@ def _user_name(conn: sqlite3.Connection, name: str) -> str:
         return ""
     row = conn.execute("SELECT name FROM users WHERE name = ?", (name,)).fetchone()
     if not row:
-        raise ValueError(f"{name!r} is not in the users list. Add them under Users first.")
+        raise ValueError(tr("{0!r} is not in the users list. Add them under Users first.", name))
     return row[0]
 
 
@@ -317,7 +331,7 @@ def _blank(value) -> bool:
 
 def _unique_name(value, what: str) -> str:
     if _blank(value):
-        raise ValueError(f"{what} name is required")
+        raise ValueError(tr("{0} name is required", tr(what)))
     return str(value).strip()
 
 
@@ -330,7 +344,10 @@ def _content_name(conn: sqlite3.Connection, content: str) -> str:
         return ""
     row = conn.execute("SELECT name FROM contents WHERE name = ?", (content,)).fetchone()
     if not row:
-        raise ValueError(f"{content!r} is not in the contents list. Add it under Contents first.")
+        raise ValueError(tr(
+            "{0!r} is not in the contents list. Add it under Contents first.",
+            content,
+        ))
     return row[0]
 
 
@@ -349,14 +366,14 @@ def load_contents(path: Path | str | None = None) -> pd.DataFrame:
 
 
 def _add_content(conn: sqlite3.Connection, name, name_optional: bool = False) -> None:
-    name = _unique_name(name, "Content")
+    name = _unique_name(name, later("Content"))
     try:
         conn.execute(
             "INSERT INTO contents (name, name_optional) VALUES (?, ?)",
             (name, int(bool(name_optional))),
         )
     except sqlite3.IntegrityError:
-        raise ValueError(f"Content {name!r} already exists") from None
+        raise ValueError(tr("Content {0!r} already exists", name)) from None
 
 
 def add_content(
@@ -391,12 +408,16 @@ def save_contents(
             ).fetchone()
             if count:
                 raise ValueError(
-                    f"{name!r} is used by {count} ledger entr{'y' if count == 1 else 'ies'}, so "
-                    "cannot be removed. Delete or change those entries first."
+                    tr(
+                        "{0!r} is used by {1}, so cannot be removed. Delete or change those "
+                        "entries first.",
+                        name,
+                        plural(count, "{0} ledger entry", "{0} ledger entries"),
+                    )
                 )
             conn.execute("DELETE FROM contents WHERE id = ?", (int(content_id),))
         for content_id, name in renamed.items():
-            name = _unique_name(name, "Content")
+            name = _unique_name(name, later("Content"))
             (old,) = conn.execute(
                 "SELECT name FROM contents WHERE id = ?", (int(content_id),)
             ).fetchone()
@@ -413,9 +434,15 @@ def save_contents(
                 ).fetchone()
                 if nameless and not optional:
                     raise ValueError(
-                        f"{old!r} has {nameless} ledger entr{'y' if nameless == 1 else 'ies'} "
-                        f"without a name, which {name!r} does not allow. Tick \"Name can be "
-                        f"empty\" for {name!r} first, or give those entries a name."
+                        tr(
+                            "{0!r} has {1} without a name, which {2!r} does not allow. Tick "
+                            "\"Name can be empty\" for {3!r} first, or give those entries a "
+                            "name.",
+                            old,
+                            plural(nameless, "{0} ledger entry", "{0} ledger entries"),
+                            name,
+                            name,
+                        )
                     )
                 conn.execute("DELETE FROM contents WHERE id = ?", (int(content_id),))
             else:
@@ -430,8 +457,12 @@ def save_contents(
             ).fetchone()
             if count and not optional:
                 raise ValueError(
-                    f"{name!r} has {count} ledger entr{'y' if count == 1 else 'ies'} without "
-                    "a name, so it must keep allowing that. Give those entries a name first."
+                    tr(
+                        "{0!r} has {1} without a name, so it must keep allowing that. Give "
+                        "those entries a name first.",
+                        name,
+                        plural(count, "{0} ledger entry", "{0} ledger entries"),
+                    )
                 )
             conn.execute(
                 "UPDATE contents SET name_optional = ? WHERE id = ?",
@@ -461,11 +492,11 @@ def load_teams(path: Path | str | None = None) -> pd.DataFrame:
 
 
 def _add_team(conn: sqlite3.Connection, name) -> None:
-    name = _unique_name(name, "Team")
+    name = _unique_name(name, later("Team"))
     try:
         conn.execute("INSERT INTO teams (name) VALUES (?)", (name,))
     except sqlite3.IntegrityError:
-        raise ValueError(f"Team {name!r} already exists") from None
+        raise ValueError(tr("Team {0!r} already exists", name)) from None
 
 
 def add_team(name: str, path: Path | str | None = None) -> None:
@@ -488,11 +519,11 @@ def save_teams(
             conn.execute("UPDATE users SET team_id = NULL WHERE team_id = ?", (int(team_id),))
             conn.execute("DELETE FROM teams WHERE id = ?", (int(team_id),))
         for team_id, name in renamed.items():
-            name = _unique_name(name, "Team")
+            name = _unique_name(name, later("Team"))
             try:
                 conn.execute("UPDATE teams SET name = ? WHERE id = ?", (name, int(team_id)))
             except sqlite3.IntegrityError:
-                raise ValueError(f"Team {name!r} already exists") from None
+                raise ValueError(tr("Team {0!r} already exists", name)) from None
         for name in added:
             _add_team(conn, name)
 
@@ -505,12 +536,12 @@ def set_team_members(team_id: int, names: list[str], path: Path | str | None = N
     """
     with connect(path) as conn:
         if not conn.execute("SELECT 1 FROM teams WHERE id = ?", (int(team_id),)).fetchone():
-            raise ValueError("This team no longer exists")
+            raise ValueError(tr("This team no longer exists"))
         user_ids = []
         for name in names:
             row = conn.execute("SELECT id FROM users WHERE name = ?", (str(name).strip(),)).fetchone()
             if not row:
-                raise ValueError(f"{name!r} is not in the users list")
+                raise ValueError(tr("{0!r} is not in the users list", name))
             user_ids.append(row[0])
         conn.execute("UPDATE users SET team_id = NULL WHERE team_id = ?", (int(team_id),))
         conn.executemany(
@@ -561,7 +592,7 @@ def _role(user: dict, default: str = "user") -> str:
         return default
     role = str(role).strip().lower()
     if role not in ROLES:
-        raise ValueError(f"Role must be one of {', '.join(ROLES)}, got {role!r}")
+        raise ValueError(tr("Role must be one of {0}, got {1!r}", ', '.join(ROLES), role))
     return role
 
 
@@ -573,12 +604,12 @@ def _address(user: dict) -> str | None:
     try:
         return " ".join(network.parse(address)) or None
     except ValueError as err:
-        raise ValueError(f"Address of {str(user.get('name')).strip()!r}: {err}") from None
+        raise ValueError(tr("Address of {0!r}: {1}", str(user.get('name')).strip(), err)) from None
 
 
 def _user_fields(conn: sqlite3.Connection, user: dict) -> tuple[str, str | None, int | None]:
     """Validate one user row into (name, birthday ISO or None, team id or None)."""
-    name = _unique_name(user.get("name"), "User")
+    name = _unique_name(user.get("name"), later("User"))
 
     birthday = user.get("birthday")
     if _blank(birthday):
@@ -586,7 +617,7 @@ def _user_fields(conn: sqlite3.Connection, user: dict) -> tuple[str, str | None,
     else:
         birthday = pd.Timestamp(birthday).date()
         if birthday > date.today():
-            raise ValueError(f"Birthday of {name!r} cannot be in the future")
+            raise ValueError(tr("Birthday of {0!r} cannot be in the future", name))
         birthday = birthday.isoformat()
 
     team = user.get("team")
@@ -595,7 +626,7 @@ def _user_fields(conn: sqlite3.Connection, user: dict) -> tuple[str, str | None,
     else:
         row = conn.execute("SELECT id FROM teams WHERE name = ?", (str(team).strip(),)).fetchone()
         if not row:
-            raise ValueError(f"{team!r} is not a team. Add it on the Teams page first.")
+            raise ValueError(tr("{0!r} is not a team. Add it on the Teams page first.", team))
         team_id = row[0]
     return name, birthday, team_id
 
@@ -608,7 +639,7 @@ def _add_user(conn: sqlite3.Connection, user: dict) -> None:
             (name, birthday, team_id, _role(user), _address(user)),
         )
     except sqlite3.IntegrityError:
-        raise ValueError(f"User {name!r} already exists") from None
+        raise ValueError(tr("User {0!r} already exists", name)) from None
 
 
 def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
@@ -644,7 +675,7 @@ def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
             (name, birthday, team_id, _role(user, old_role), address, int(user_id)),
         )
     except sqlite3.IntegrityError:
-        raise ValueError(f"User {name!r} already exists") from None
+        raise ValueError(tr("User {0!r} already exists", name)) from None
     conn.execute("UPDATE entries SET name = ? WHERE name = ?", (name, old))
 
 
@@ -662,8 +693,12 @@ def _delete_user(conn: sqlite3.Connection, user_id: int) -> None:
     (count,) = conn.execute("SELECT COUNT(*) FROM entries WHERE name = ?", (name,)).fetchone()
     if count:
         raise ValueError(
-            f"{name!r} has {count} ledger entr{'y' if count == 1 else 'ies'}, so cannot be "
-            "removed. Delete or reassign those entries first."
+            tr(
+                "{0!r} has {1}, so cannot be removed. Delete or reassign those entries "
+                "first.",
+                name,
+                plural(count, "{0} ledger entry", "{0} ledger entries"),
+            )
         )
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
     _delete_reports(conn, user_id)
@@ -696,7 +731,7 @@ def save_users(
         for user in added:
             _add_user(conn, user)
         if had_admin and not _admin_count(conn):
-            raise ValueError("There must be at least one admin who can log in")
+            raise ValueError(tr("There must be at least one admin who can log in"))
 
 
 # ---------------------------------------------------------------- logins
@@ -734,7 +769,7 @@ def _password_matches(password: str, stored: str | None) -> bool:
 
 def _check_password(password) -> str:
     if not isinstance(password, str) or len(password) < MIN_PASSWORD:
-        raise ValueError(f"The password must be at least {MIN_PASSWORD} characters")
+        raise ValueError(tr("The password must be at least {0} characters", MIN_PASSWORD))
     return password
 
 
@@ -773,7 +808,7 @@ def set_password(user_id: int, password: str, path: Path | str | None = None) ->
     _check_password(password)
     with connect(path) as conn:
         if not conn.execute("SELECT 1 FROM users WHERE id = ?", (int(user_id),)).fetchone():
-            raise ValueError("This user no longer exists")
+            raise ValueError(tr("This user no longer exists"))
         conn.execute(
             "UPDATE users SET password = ? WHERE id = ?", (_hash_password(password), int(user_id))
         )
@@ -787,7 +822,7 @@ def remove_password(user_id: int, path: Path | str | None = None) -> None:
         conn.execute("UPDATE users SET password = NULL WHERE id = ?", (int(user_id),))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
         if had_admin and not _admin_count(conn):
-            raise ValueError("There must be at least one admin who can log in")
+            raise ValueError(tr("There must be at least one admin who can log in"))
 
 
 def create_first_admin(name: str, password: str, path: Path | str | None = None) -> dict:
@@ -795,8 +830,8 @@ def create_first_admin(name: str, password: str, path: Path | str | None = None)
     _check_password(password)
     with connect(path) as conn:
         if _admin_count(conn):
-            raise ValueError("An admin account already exists")
-        name = _unique_name(name, "User")
+            raise ValueError(tr("An admin account already exists"))
+        name = _unique_name(name, later("User"))
         row = conn.execute("SELECT id FROM users WHERE name = ?", (name,)).fetchone()
         if row:
             user_id = row[0]
@@ -983,9 +1018,9 @@ def set_starting_balance(value, path: Path | str | None = None) -> None:
     try:
         value = round(float(value), 2)
     except (TypeError, ValueError):
-        raise ValueError(f"Starting balance {value!r} is not a number") from None
+        raise ValueError(tr("Starting balance {0!r} is not a number", value)) from None
     if value != value or value in (float("inf"), float("-inf")):
-        raise ValueError("Starting balance is not a number")
+        raise ValueError(tr("Starting balance is not a number"))
     with connect(path) as conn:
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('starting_balance', ?)"
@@ -1038,15 +1073,15 @@ def set_screenshot(entry_id: int, data: bytes, path: Path | str | None = None) -
             kind = image.format
             image.verify()
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
-        raise ValueError("That file is not a readable image") from None
+        raise ValueError(tr("That file is not a readable image")) from None
     if kind not in IMAGE_TYPES:
-        raise ValueError("Screenshot must be a PNG, JPEG, WEBP or GIF image")
+        raise ValueError(tr("Screenshot must be a PNG, JPEG, WEBP or GIF image"))
 
     entry_id = int(entry_id)
     with connect(path) as conn:
         row = conn.execute("SELECT screenshot FROM entries WHERE id = ?", (entry_id,)).fetchone()
         if row is None:
-            raise ValueError("That entry no longer exists")
+            raise ValueError(tr("That entry no longer exists"))
         name = f"{entry_id}-{uuid.uuid4().hex[:8]}{IMAGE_TYPES[kind]}"
         screenshots_dir(path).mkdir(parents=True, exist_ok=True)
         screenshot_path(name, path).write_bytes(data)
