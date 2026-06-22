@@ -95,7 +95,12 @@ Everything is in the `data/` folder next to the code, which Git ignores:
 - `data/finance.db` — the SQLite database
 - `data/screenshots/` — the uploaded images
 
-Back up that folder to back up the app. To point the app at another database
+A copy of the database is made automatically on the first use of the app each
+day, in `data/backups/daily/`, and the last 14 are kept. The Settings page lists
+the copies, lets you download one, and has a **Back up now** button. To go back
+to a copy, stop the app, replace `data/finance.db` with it and start the app
+again. These copies sit on the same disk and do not include screenshots, so
+still copy the whole `data/` folder somewhere else from time to time. To point the app at another database
 file, for example a copy to try things on, set `FINANCE_DB`:
 
 ```bash
@@ -122,6 +127,7 @@ uv run pytest
 | `db.py` | Storage and all the rules for entries, users, teams and contents |
 | `access.py` | What each role may see and change |
 | `auth.py` | Login, sessions and device registration |
+| `backup.py` | Daily and manual copies of the database |
 | `excel_import.py` | Reading and checking Excel sheets |
 | `filters.py` | Ledger filters and sorting |
 | `summary.py` | The numbers behind the two report pages |
