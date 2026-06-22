@@ -8,6 +8,7 @@ import time
 import streamlit as st
 
 import db
+import network
 
 # Browsers share cookies between ports of one host, so the port is part of the name:
 # two copies of the app on one machine then keep separate logins.
@@ -60,6 +61,11 @@ def _admin_at_home(found: dict) -> bool:
     return found["role"] == "admin" and _on_server_computer()
 
 
+def _right_computer(found: dict) -> bool:
+    """Whether the account's own network address, if it has one, is this computer's."""
+    return _admin_at_home(found) or db.address_matches(found["id"], st.context.ip_address)
+
+
 def current_account() -> dict | None:
     """Who this browser session is, from the session or else its login cookie."""
     state = st.session_state
@@ -71,9 +77,12 @@ def current_account() -> dict | None:
         found = db.session_account(token)
         if found:
             state["auth_token"] = token
-    # Checked on every run, so an admin's device reset takes effect at once, and a login
-    # cookie copied to another device is worth nothing there.
-    if found and not (_admin_at_home(found) or db.device_matches(found["id"], device_id())):
+    # Checked on every run, so an admin's device reset or change of someone's address takes
+    # effect at once, and a login cookie copied to another device is worth nothing there.
+    if found and not (
+        _right_computer(found)
+        and (_admin_at_home(found) or db.device_matches(found["id"], device_id()))
+    ):
         db.end_session(state.get("auth_token"))
         found = None
     if found is None:
@@ -154,6 +163,13 @@ def login_screen() -> None:
             st.error("Wrong name or password.")
             return
         _failures.pop(key, None)
+        if not _right_computer(found):
+            here = network.tidy(st.context.ip_address) or "the computer that runs the app"
+            st.error(
+                f"This account can only be used from the network address the admin gave "
+                f"it, and this computer is {here}. Ask an admin if that should change."
+            )
+            return
         if not (_admin_at_home(found) or db.claim_device(found["id"], device_id())):
             st.error(
                 "This account is registered to another device, so you cannot log in from "
