@@ -222,7 +222,7 @@ export default function (component) {
       return;
     }
     frame = requestAnimationFrame(draw);
-    const { groups, rowHeight, columns } = component.data;
+    const { groups, rowHeight, columns, markers } = component.data;
     const scroller = document.querySelector('[class*="st-key-ledger_"] .dvn-scroller');
     const holder = scroller && scroller.closest('[class*="st-key-ledger_"]');
     const canvas = holder && holder.querySelector('canvas[data-testid="data-grid-canvas"]');
@@ -246,8 +246,10 @@ export default function (component) {
       left: area.left - base.left + "px", top: area.top - base.top + HEADER + "px",
       width: scroller.clientWidth + "px", height: Math.max(0, height) + "px",
     });
-    // Column n lies between line n-1 and line n; the first one is the row markers.
-    const usable = edges.length >= Math.max(...columns) + 1;
+    // Column n lies between line n-1 and line n; the first one is the row markers. A
+    // read-only table has no row markers, so its first column starts at the left edge.
+    const lines = markers ? edges : [0, ...edges];
+    const usable = lines.length >= Math.max(...columns) + 1;
     const wanted = [];
     if (usable) {
       for (const group of groups) {
@@ -256,7 +258,7 @@ export default function (component) {
         const from = Math.max(top, 0), to = Math.min(bottom, height);
         if (to - from < 4) continue;
         columns.forEach((column, i) => wanted.push({
-          left: edges[column - 1] + 1, width: edges[column] - edges[column - 1] - 1,
+          left: lines[column - 1] + 1, width: lines[column] - lines[column - 1] - 1,
           top: from + (top >= 0 ? 1 : 0), height: to - from - 1 - (top >= 0 ? 1 : 0),
           text: group.text[i],
         }));
@@ -479,6 +481,19 @@ if admin and not people:
     ))
     st.page_link("views/users.py", label=tr("Go to Users"), icon=":material/group:")
 
+# A manager works only in the active cycle. Any other cycle is closed for them, so its
+# table can be read but not typed in: no new rows, no changes, no deleting.
+closed = not admin and shown_cycle != active_cycle
+if closed:
+    st.caption(
+        tr(
+            ":material/lock: Cycle {0} is closed, so its records can only be read. New "
+            "records go in the active cycle, {1}.",
+            shown_cycle,
+            active_cycle,
+        )
+    )
+
 edited = st.data_editor(
     # An amount of 0 is shown as an empty cell, and so are a cycle, date and content
     # that repeat the row above, which makes them read as one merged cell.
@@ -487,11 +502,13 @@ edited = st.data_editor(
     hide_index=True,
     width="stretch",
     height=table_height,
-    num_rows="dynamic",
+    num_rows="fixed" if closed else "dynamic",
     row_height=64 if has_screenshots else None,  # room for the thumbnails
     placeholder="",  # empty cells stay blank, as in a spreadsheet
     column_order=[*ledger_columns, "preview"],
-    disabled=["balance", "preview"] if admin else ["balance", "preview", "cycle"],
+    disabled=True
+    if closed
+    else (["balance", "preview"] if admin else ["balance", "preview", "cycle"]),
     column_config={
         "balance": st.column_config.NumberColumn(tr("Balance"), **MONEY),
         "cycle": st.column_config.SelectboxColumn(
@@ -595,6 +612,7 @@ merged_cells(
         "rowHeight": 64 if has_screenshots else 35,
         # Where Cycle, Date and Content are among the grid's columns; 0 is the row markers.
         "columns": [1 + ledger_columns.index(c) for c in MERGED],
+        "markers": not closed,
     },
     key="ledger_merge",
 )
