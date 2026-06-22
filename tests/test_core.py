@@ -410,3 +410,16 @@ def test_users_are_shown_until_the_admin_hides_them(tmp_path):
     assert db.load_users(p).set_index("name")["shown"].to_dict() == {"An": False, "Binh B": False}
     db.save_users([], {ids["An"]: {"name": "An", "shown": True}}, [], p)
     assert bool(db.load_users(p).set_index("name").at["An", "shown"])
+
+
+def test_a_file_is_brought_up_to_date_once_and_again_after_it_is_replaced(tmp_path):
+    p = tmp_path / "test.db"
+    db.add_user("An", p)
+    with db.connect(p) as conn:
+        conn.execute("ALTER TABLE users DROP COLUMN shown")  # as an older version left it
+    with db.connect(p) as conn:  # already seen in this run: not looked at again
+        assert "shown" not in {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    db.forget_prepared(p)
+    assert db.load_users(p)["shown"].tolist() == [True]
+    p.unlink()  # a file that is gone is made anew
+    assert db.load_users(p).empty

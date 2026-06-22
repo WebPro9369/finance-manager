@@ -170,7 +170,9 @@ FINANCE_DB=/path/to/copy.db uv run streamlit run app.py
 
 Streamlit listens on your network by default, so other people can reach the app at
 `http://<your-computer's-address>:8501`. Passwords are stored hashed, sessions
-last 30 days, and repeated wrong passwords lock a login for a while. The app
+last 30 days. Five wrong passwords for a name lock it for five minutes, but
+only from the network address they came from, so a stranger cannot lock someone
+out of their own computer; twenty from one address lock that address. The app
 itself speaks plain HTTP, so put it behind HTTPS (a reverse proxy or a tunnel)
 before exposing it to the internet.
 
@@ -179,7 +181,8 @@ To let only certain computers in, the admin lists their network addresses under
 (`192.168.1.0/24`). Any other computer is refused before the login screen. An empty
 list lets every computer in, and the computer that runs the app is always let in, so
 a wrong list can be fixed from there. Behind a reverse proxy the app sees the proxy's
-address, so apply the restriction in the proxy instead.
+address, so apply the restriction in the proxy instead. The same goes for the
+wrong-password count, which would then be one count for everybody.
 
 A single person can also be tied to a computer: give them an address in the
 **Address** column of the Users page, and they can log in and work only from it.

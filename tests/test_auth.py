@@ -170,3 +170,36 @@ def test_resetting_a_device_logs_out_and_frees_the_account(path):
     assert db.session_account(token, path) is None
     assert not db.device_matches(u["An"], "phone", path)
     assert db.claim_device(u["An"], "laptop", path) and not db.claim_device(u["An"], "phone", path)
+
+
+def test_wrong_passwords_lock_a_name_only_from_the_address_they_came_from(path):
+    for i in range(db.MAX_ATTEMPTS):
+        assert db.login_wait("An", "9.9.9.9", path, now=1000 + i) == 0
+        db.record_login_failure(" AN ", "9.9.9.9", path, now=1000 + i)
+    assert db.login_wait("an", "9.9.9.9", path, now=1010) == db.LOCK_SECONDS - 6
+    # the person themselves, at their own computer, is not locked out by that
+    assert db.login_wait("An", "192.168.1.20", path, now=1010) == 0
+    assert db.login_wait("An", None, path, now=1010) == 0
+    # the counts are in the database, so restarting the app does not clear them
+    db.forget_prepared(path)
+    assert db.login_wait("An", "9.9.9.9", path, now=1010) > 0
+    assert db.login_wait("An", "9.9.9.9", path, now=1004 + db.LOCK_SECONDS) == 0
+
+
+def test_a_right_password_clears_the_count_and_old_failures_run_out(path):
+    for i in range(db.MAX_ATTEMPTS - 1):
+        db.record_login_failure("An", "9.9.9.9", path, now=1000 + i)
+    db.clear_login_failures("An", "9.9.9.9", path)
+    db.record_login_failure("An", "9.9.9.9", path, now=1010)
+    assert db.login_wait("An", "9.9.9.9", path, now=1011) == 0
+    # four more long after are a new count, not the fifth of the old one
+    for i in range(db.MAX_ATTEMPTS - 1):
+        db.record_login_failure("An", "9.9.9.9", path, now=5000 + i)
+    assert db.login_wait("An", "9.9.9.9", path, now=5010) == 0
+
+
+def test_one_address_cannot_go_on_guessing_under_name_after_name(path):
+    for i in range(db.MAX_ADDRESS_ATTEMPTS):
+        db.record_login_failure(f"name{i}", "9.9.9.9", path, now=1000 + i)
+    assert db.login_wait("An", "9.9.9.9", path, now=1030) > 0
+    assert db.login_wait("An", "8.8.8.8", path, now=1030) == 0

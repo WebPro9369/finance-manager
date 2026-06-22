@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import io
+import math
 import os
 import re
 import secrets
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
@@ -120,73 +122,103 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS login_failures (
+    key   TEXT PRIMARY KEY,                     -- "name|address", or "|address" for any name
+    count INTEGER NOT NULL,                     -- wrong passwords in a row
+    last  REAL NOT NULL                         -- when the latest one was (seconds, time.time())
+);
 """
+
+# Database files this run of the app has already brought up to date; see connect().
+_prepared: set[str] = set()
+
+
+def forget_prepared(path: Path | str | None = None) -> None:
+    """Have the next connect() bring the file up to date again, e.g. after it was
+    replaced by an older copy."""
+    _prepared.discard(str(Path(path or DB_PATH)))
+
 
 
 @contextmanager
 def connect(path: Path | str | None = None):
+    """A connection to the database, committed when the block ends without an error.
+
+    The tables are created and older files brought up to date the first time a file is
+    opened in this run of the app, not on every call.
+    """
     path = Path(path or DB_PATH)
+    if not path.exists():
+        _prepared.discard(str(path))
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     try:
-        conn.executescript(_SCHEMA)
-        # A list of locked cycles existed briefly; the active cycle replaced it.
-        conn.execute("DROP TABLE IF EXISTS locked_cycles")
-        # Databases from before balance became a calculated value still have the column.
-        if any(row[1] == "balance" for row in conn.execute("PRAGMA table_info(entries)")):
-            conn.execute("ALTER TABLE entries DROP COLUMN balance")
-        if not any(row[1] == "screenshot" for row in conn.execute("PRAGMA table_info(entries)")):
-            conn.execute("ALTER TABLE entries ADD COLUMN screenshot TEXT NOT NULL DEFAULT ''")
-        # Users tables from before birthdays and teams were added.
-        user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
-        if "birthday" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN birthday TEXT")
-        if "team_id" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN team_id INTEGER REFERENCES teams(id)")
-        # Users tables from before logins were added.
-        if "role" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
-        if "password" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN password TEXT")
-        if "device" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN device TEXT")
-        if "address" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN address TEXT")
-        if "shown" not in user_columns:
-            conn.execute("ALTER TABLE users ADD COLUMN shown INTEGER NOT NULL DEFAULT 1")
-        if "organized" not in {r[1] for r in conn.execute("PRAGMA table_info(teams)")}:
-            conn.execute("ALTER TABLE teams ADD COLUMN organized TEXT")
-        # Jobs tables from before the tech stack and platform were added.
-        job_columns = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
-        if "stack" not in job_columns:
-            conn.execute("ALTER TABLE jobs ADD COLUMN stack TEXT NOT NULL DEFAULT ''")
-        if "platform" not in job_columns:
-            conn.execute("ALTER TABLE jobs ADD COLUMN platform TEXT NOT NULL DEFAULT ''")
-        if "hours" not in {r[1] for r in conn.execute("PRAGMA table_info(report_items)")}:
-            conn.execute("ALTER TABLE report_items ADD COLUMN hours REAL")
-        if "approved" not in {r[1] for r in conn.execute("PRAGMA table_info(reports)")}:
-            conn.execute("ALTER TABLE reports ADD COLUMN approved TEXT")
-        # Reports from before they were split into parts.
-        if "admin_note" not in {r[1] for r in conn.execute("PRAGMA table_info(reports)")}:
-            conn.execute("ALTER TABLE reports ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''")
-        if "name_optional" not in {r[1] for r in conn.execute("PRAGMA table_info(contents)")}:
-            conn.execute("ALTER TABLE contents ADD COLUMN name_optional INTEGER NOT NULL DEFAULT 0")
-            # Until this setting existed, "sent to DS" was the one content allowed no name.
-            conn.execute("UPDATE contents SET name_optional = 1 WHERE name = 'sent to DS'")
-        # Entries made before the users list existed: keep their names pickable.
-        conn.execute(
-            "INSERT OR IGNORE INTO users (name)"
-            " SELECT DISTINCT name FROM entries WHERE TRIM(name) <> ''"
-        )
-        # Likewise for contents typed freely before the contents list existed.
-        conn.execute(
-            "INSERT OR IGNORE INTO contents (name)"
-            " SELECT DISTINCT TRIM(content) FROM entries WHERE TRIM(content) <> ''"
-        )
+        if str(path) not in _prepared:
+            _prepare(conn)
+            conn.commit()
+            _prepared.add(str(path))
         yield conn
         conn.commit()
     finally:
         conn.close()
+
+
+def _prepare(conn: sqlite3.Connection) -> None:
+    """Create the tables and bring a file from an older version of the app up to date."""
+    conn.executescript(_SCHEMA)
+    # A list of locked cycles existed briefly; the active cycle replaced it.
+    conn.execute("DROP TABLE IF EXISTS locked_cycles")
+    # Databases from before balance became a calculated value still have the column.
+    if any(row[1] == "balance" for row in conn.execute("PRAGMA table_info(entries)")):
+        conn.execute("ALTER TABLE entries DROP COLUMN balance")
+    if not any(row[1] == "screenshot" for row in conn.execute("PRAGMA table_info(entries)")):
+        conn.execute("ALTER TABLE entries ADD COLUMN screenshot TEXT NOT NULL DEFAULT ''")
+    # Users tables from before birthdays and teams were added.
+    user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)")}
+    if "birthday" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN birthday TEXT")
+    if "team_id" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN team_id INTEGER REFERENCES teams(id)")
+    # Users tables from before logins were added.
+    if "role" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
+    if "password" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN password TEXT")
+    if "device" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN device TEXT")
+    if "address" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN address TEXT")
+    if "shown" not in user_columns:
+        conn.execute("ALTER TABLE users ADD COLUMN shown INTEGER NOT NULL DEFAULT 1")
+    if "organized" not in {r[1] for r in conn.execute("PRAGMA table_info(teams)")}:
+        conn.execute("ALTER TABLE teams ADD COLUMN organized TEXT")
+    # Jobs tables from before the tech stack and platform were added.
+    job_columns = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
+    if "stack" not in job_columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN stack TEXT NOT NULL DEFAULT ''")
+    if "platform" not in job_columns:
+        conn.execute("ALTER TABLE jobs ADD COLUMN platform TEXT NOT NULL DEFAULT ''")
+    if "hours" not in {r[1] for r in conn.execute("PRAGMA table_info(report_items)")}:
+        conn.execute("ALTER TABLE report_items ADD COLUMN hours REAL")
+    if "approved" not in {r[1] for r in conn.execute("PRAGMA table_info(reports)")}:
+        conn.execute("ALTER TABLE reports ADD COLUMN approved TEXT")
+    # Reports from before they were split into parts.
+    if "admin_note" not in {r[1] for r in conn.execute("PRAGMA table_info(reports)")}:
+        conn.execute("ALTER TABLE reports ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''")
+    if "name_optional" not in {r[1] for r in conn.execute("PRAGMA table_info(contents)")}:
+        conn.execute("ALTER TABLE contents ADD COLUMN name_optional INTEGER NOT NULL DEFAULT 0")
+        # Until this setting existed, "sent to DS" was the one content allowed no name.
+        conn.execute("UPDATE contents SET name_optional = 1 WHERE name = 'sent to DS'")
+    # Entries made before the users list existed: keep their names pickable.
+    conn.execute(
+        "INSERT OR IGNORE INTO users (name)"
+        " SELECT DISTINCT name FROM entries WHERE TRIM(name) <> ''"
+    )
+    # Likewise for contents typed freely before the contents list existed.
+    conn.execute(
+        "INSERT OR IGNORE INTO contents (name)"
+        " SELECT DISTINCT TRIM(content) FROM entries WHERE TRIM(content) <> ''"
+    )
 
 
 def valid_cycle(cycle: str) -> bool:
@@ -893,6 +925,67 @@ def create_first_admin(name: str, password: str, path: Path | str | None = None)
             (_hash_password(password), user_id),
         )
     return get_account(user_id, path)
+
+
+# Wrong passwords are counted so that guessing is slow. They are counted for a name
+# together with the network address they came from, so a stranger typing wrong passwords
+# cannot lock someone out of their own computer, and for the address alone, so one
+# computer cannot go on guessing under name after name. The counts are in the database:
+# restarting the app does not clear them.
+MAX_ATTEMPTS = 5  # for one name from one address
+MAX_ADDRESS_ATTEMPTS = 20  # from one address, whatever the name
+LOCK_SECONDS = 300
+
+
+def _failure_keys(name: str, address: str | None) -> list[tuple[str, int]]:
+    address = address or "local"  # the computer that runs the app
+    return [
+        (f"{str(name).strip().casefold()}|{address}", MAX_ATTEMPTS),
+        (f"|{address}", MAX_ADDRESS_ATTEMPTS),
+    ]
+
+
+def login_wait(
+    name: str, address: str | None, path: Path | str | None = None, now: float | None = None
+) -> int:
+    """Seconds until this name may be tried again from this address; 0 if it may now."""
+    now = time.time() if now is None else now
+    wait = 0.0
+    with connect(path) as conn:
+        for key, limit in _failure_keys(name, address):
+            row = conn.execute(
+                "SELECT count, last FROM login_failures WHERE key = ?", (key,)
+            ).fetchone()
+            if row and row[0] >= limit:
+                wait = max(wait, row[1] + LOCK_SECONDS - now)
+    return max(0, math.ceil(wait))
+
+
+def record_login_failure(
+    name: str, address: str | None, path: Path | str | None = None, now: float | None = None
+) -> None:
+    """Count one wrong password. A count starts again once LOCK_SECONDS pass without one."""
+    now = time.time() if now is None else now
+    with connect(path) as conn:
+        conn.execute("DELETE FROM login_failures WHERE last < ?", (now - 24 * 3600,))
+        for key, _ in _failure_keys(name, address):
+            row = conn.execute(
+                "SELECT count, last FROM login_failures WHERE key = ?", (key,)
+            ).fetchone()
+            count = row[0] if row and now - row[1] < LOCK_SECONDS else 0
+            conn.execute(
+                "INSERT INTO login_failures (key, count, last) VALUES (?, ?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET count = excluded.count, last = excluded.last",
+                (key, count + 1, now),
+            )
+
+
+def clear_login_failures(name: str, address: str | None, path: Path | str | None = None) -> None:
+    """After a right password: forget the wrong ones for this name from this address."""
+    with connect(path) as conn:
+        conn.execute(
+            "DELETE FROM login_failures WHERE key = ?", (_failure_keys(name, address)[0][0],)
+        )
 
 
 def _token_hash(token: str) -> str:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import secrets
-import time
 
 import streamlit as st
 
@@ -34,12 +33,6 @@ export default function (component) {
 }
 """
 _cookie = st.components.v2.component("auth_cookie", js=COOKIE_JS)
-
-# Wrong passwords per name, to slow down guessing: name -> (count, locked until).
-MAX_ATTEMPTS = 5
-LOCK_SECONDS = 300
-_failures: dict[str, tuple[int, float]] = {}
-
 
 def account() -> dict:
     """The logged-in account: id, name, role, team. Only valid after app.py let the page run."""
@@ -135,19 +128,6 @@ def log_out() -> None:
     state["auth_device"] = device  # the browser is still the same device
 
 
-def _locked_for(name: str) -> int:
-    count, until = _failures.get(name, (0, 0.0))
-    return max(0, int(until - time.time())) if count >= MAX_ATTEMPTS else 0
-
-
-def _record_failure(name: str) -> None:
-    count, until = _failures.get(name, (0, 0.0))
-    if count >= MAX_ATTEMPTS and until <= time.time():
-        count = 0  # the lock has run out: start counting again
-    count += 1
-    _failures[name] = (count, time.time() + LOCK_SECONDS if count >= MAX_ATTEMPTS else 0.0)
-
-
 def login_screen() -> None:
     _, middle, _ = st.columns([1, 1.2, 1])
     with middle:
@@ -158,16 +138,17 @@ def login_screen() -> None:
             submitted = st.form_submit_button(tr("Log in"), type="primary")
         if not submitted:
             return
-        key = name.strip().casefold()
-        if wait := _locked_for(key):
-            st.error(tr("Too many wrong attempts. Try again in {0} minute(s).", wait // 60 + 1))
+        # Wrong passwords are counted per name and network address; see db.login_wait.
+        here = network.tidy(st.context.ip_address)
+        if wait := db.login_wait(name, here):
+            st.error(tr("Too many wrong attempts. Try again in {0} minute(s).", (wait + 59) // 60))
             return
         found = db.verify_login(name, password)
         if found is None:
-            _record_failure(key)
+            db.record_login_failure(name, here)
             st.error(tr("Wrong name or password."))
             return
-        _failures.pop(key, None)
+        db.clear_login_failures(name, here)
         if not _right_computer(found):
             here = network.tidy(st.context.ip_address) or tr("the computer that runs the app")
             st.error(
