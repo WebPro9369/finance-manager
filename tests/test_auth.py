@@ -32,7 +32,26 @@ def test_first_admin_can_only_be_created_once(path):
 
 def test_first_admin_can_be_an_existing_user(path):
     account = db.create_first_admin("an", PASSWORD, path)
-    assert account == {"id": ids(path)["An"], "name": "An", "role": "admin", "team": "Main"}
+    assert account == {
+        "id": ids(path)["An"], "name": "An", "role": "admin", "team": "Main", "team_since": None
+    }
+
+
+def test_account_carries_the_cycle_its_team_was_organized_in(path):
+    team = db.load_teams(path).set_index("name")
+    assert team.at["Main", "organized"] is None
+    db.set_team_organized(int(team.at["Main", "id"]), "03/2026", path)
+    assert db.load_teams(path).set_index("name").at["Main", "organized"] == "03/2026"
+    db.add_team("Ops", path)  # a team without one, next to a team with one
+    assert db.load_teams(path).set_index("name").at["Ops", "organized"] is None
+    account = db.create_first_admin("an", PASSWORD, path)
+    assert db.get_account(account["id"], path)["team_since"] == "03/2026"
+    with pytest.raises(ValueError, match="MM/YYYY"):
+        db.set_team_organized(int(team.at["Main", "id"]), "March", path)
+    db.set_team_organized(int(team.at["Main", "id"]), None, path)
+    assert db.get_account(account["id"], path)["team_since"] is None
+    with pytest.raises(ValueError, match="no longer exists"):
+        db.set_team_organized(9999, "03/2026", path)
 
 
 def test_login_needs_the_right_password(path):

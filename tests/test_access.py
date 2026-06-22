@@ -33,6 +33,22 @@ def test_manager_sees_only_their_own_team():
     assert seen(account("Chi", "manager", "Ops")) == ["Chi"]
 
 
+def test_manager_sees_no_cycle_from_before_the_team_was_organized():
+    entries = pd.DataFrame(
+        {
+            "name": ["An", "Binh", "An", "Chi"],
+            "cycle": ["12/2025", "02/2026", "01/2027", "01/2026"],
+        }
+    )
+    manager = {**account("An", "manager", "Main"), "team_since": "02/2026"}
+    seen_cycles = access.visible_entries(manager, entries, USERS)["cycle"].tolist()
+    assert seen_cycles == ["02/2026", "01/2027"]  # that cycle itself is included
+    # no cycle set: everything of the team; and the cycle never limits the admin
+    assert len(access.visible_entries(account("An", "manager", "Main"), entries, USERS)) == 3
+    admin = {**account("Boss", "admin", "Main"), "team_since": "02/2026"}
+    assert len(access.visible_entries(admin, entries, USERS)) == 4
+
+
 def test_manager_without_a_team_sees_only_themselves():
     manager = account("Dung", "manager")
     assert not access.manages_team(manager)

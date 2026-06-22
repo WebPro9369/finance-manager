@@ -48,6 +48,10 @@ SQLite file.
 | Team manager | Their own team's records, members and daily reports | Their team's records in the active cycle, their own daily report |
 | User | Only their own daily reports, nothing of the finances | Their own daily report and password |
 
+On the **Teams** page the admin can set the cycle a team was organized in. Its team
+manager then sees no finance records of earlier cycles, in the ledger, the
+Summary and the Cycle breakdown. Left empty, they see all of their team's records.
+
 The first device an account logs in from becomes its only device. The admin can
 reset this on the Users page when someone changes phone or computer.
 

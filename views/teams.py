@@ -19,6 +19,10 @@ st.caption(
         "who is in another team moves them.",
     )
 )
+ORGANIZED_HELP = tr(
+    "The cycle the team was organized in. Its team manager sees no finance records of "
+    "earlier cycles. Leave it empty to show them everything."
+)
 
 # Widgets are rebuilt from the saved data after every change, so a member who moved to
 # another team also disappears from the team they left.
@@ -45,6 +49,16 @@ def set_members(team_id: int, team: str, key: str) -> None:
     changed(db.set_team_members, team_id, st.session_state[key], done=tr("{0} members saved", team))
 
 
+def set_organized(team_id: int, team: str, key: str) -> None:
+    cycle = st.session_state[key]
+    done = (
+        tr("{0} organized in {1}", team, cycle)
+        if cycle
+        else tr("{0} has no organized cycle now", team)
+    )
+    changed(db.set_team_organized, team_id, cycle, done=done)
+
+
 def remove(team_id: int, team: str) -> None:
     changed(db.save_teams, [team_id], {}, [], done=tr("Removed {0}", team))
 
@@ -63,14 +77,20 @@ users = db.load_users()
 team_of = {u.name: u.team if isinstance(u.team, str) else None for u in users.itertuples()}
 everyone = users["name"].tolist()
 
-WIDTHS = [2, 7, 1]
+WIDTHS = [2, 6, 1.6, 0.6]
 if len(teams):
     head = st.columns(WIDTHS)
     head[0].markdown(tr("**Team**"))
     head[1].markdown(tr("**Members**"))
+    head[2].markdown(tr("**Organized in**"), help=ORGANIZED_HELP)
+
+# The cycles to choose from: every cycle with records, the active one and the next.
+known_cycles = set(db.load_entries()["cycle"]) | set(db.new_entry_cycles())
 
 for team in teams.itertuples():
-    name_col, members_col, remove_col = st.columns(WIDTHS, vertical_alignment="center")
+    name_col, members_col, organized_col, remove_col = st.columns(
+        WIDTHS, vertical_alignment="center"
+    )
     name_key = f"team_name_{team.id}_{version}"
     name_col.text_input(
         tr("Team name"),
@@ -94,6 +114,22 @@ for team in teams.itertuples():
         ),
         on_change=set_members,
         args=(team.id, team.name, members_key),
+    )
+    organized_key = f"team_organized_{team.id}_{version}"
+    choices = sorted(
+        known_cycles | ({team.organized} if team.organized else set()),
+        key=db.cycle_sort_key,
+        reverse=True,
+    )
+    organized_col.selectbox(
+        tr("{0} organized in", team.name),
+        choices,
+        index=choices.index(team.organized) if team.organized else None,
+        key=organized_key,
+        placeholder=tr("Cycle"),
+        label_visibility="collapsed",
+        on_change=set_organized,
+        args=(team.id, team.name, organized_key),
     )
     remove_col.button(
         "",

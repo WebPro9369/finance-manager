@@ -98,7 +98,7 @@ def team_filter(entries: pd.DataFrame, container=st) -> tuple[pd.DataFrame, list
             st.stop()
         names = access.visible_names(account, users)
         container.markdown(tr("**Team {0}**", account['team']))
-        return entries[entries["name"].isin(names)], names, account["team"]
+        return access.visible_entries(account, entries, users), names, account["team"]
     choices = summary.team_choices(users)
     team = container.selectbox(
         tr("Team"),

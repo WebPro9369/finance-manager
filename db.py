@@ -49,7 +49,9 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 CREATE TABLE IF NOT EXISTS teams (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    organized TEXT                              -- cycle (MM/YYYY) the team was organized in; its
+                                                -- manager sees no finance records of earlier cycles
 );
 CREATE TABLE IF NOT EXISTS contents (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -149,6 +151,8 @@ def connect(path: Path | str | None = None):
             conn.execute("ALTER TABLE users ADD COLUMN device TEXT")
         if "address" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN address TEXT")
+        if "organized" not in {r[1] for r in conn.execute("PRAGMA table_info(teams)")}:
+            conn.execute("ALTER TABLE teams ADD COLUMN organized TEXT")
         # Jobs tables from before the tech stack and platform were added.
         job_columns = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
         if "stack" not in job_columns:
@@ -483,14 +487,34 @@ def list_teams(path: Path | str | None = None) -> list[str]:
 
 
 def load_teams(path: Path | str | None = None) -> pd.DataFrame:
-    """Teams sorted by name, with how many users each has."""
+    """Teams sorted by name, with how many users each has and the cycle each was
+    organized in (`organized`: MM/YYYY, or None if not set)."""
     with connect(path) as conn:
-        return pd.read_sql_query(
-            "SELECT t.id, t.name, COUNT(u.id) AS members FROM teams t"
+        df = pd.read_sql_query(
+            "SELECT t.id, t.name, t.organized, COUNT(u.id) AS members FROM teams t"
             " LEFT JOIN users u ON u.team_id = t.id"
             " GROUP BY t.id ORDER BY t.name COLLATE NOCASE",
             conn,
         )
+    # Empty ones come back as None or as NaN, depending on what else is in the column.
+    df["organized"] = pd.Series(
+        [c if isinstance(c, str) and c else None for c in df["organized"]], dtype="object"
+    )
+    return df
+
+
+def set_team_organized(team_id: int, cycle: str | None, path: Path | str | None = None) -> None:
+    """Set the cycle (MM/YYYY) a team was organized in; None clears it.
+
+    The team's manager sees no finance records of cycles before that one.
+    """
+    cycle = (cycle or "").strip() or None
+    if cycle and not valid_cycle(cycle):
+        raise ValueError(tr("A cycle is written MM/YYYY, like 12/2026, not {0!r}", cycle))
+    with connect(path) as conn:
+        if not conn.execute("SELECT 1 FROM teams WHERE id = ?", (int(team_id),)).fetchone():
+            raise ValueError(tr("This team no longer exists"))
+        conn.execute("UPDATE teams SET organized = ? WHERE id = ?", (cycle, int(team_id)))
 
 
 def _add_team(conn: sqlite3.Connection, name) -> None:
@@ -776,11 +800,15 @@ def _check_password(password) -> str:
 
 
 def _account(row) -> dict | None:
-    return None if row is None else dict(zip(("id", "name", "role", "team"), row))
+    """id, name, role, team and team_since: the cycle the team was organized in, or None."""
+    if row is None:
+        return None
+    return dict(zip(("id", "name", "role", "team", "team_since"), row))
 
 
 _ACCOUNT_SQL = (
-    "SELECT u.id, u.name, u.role, t.name FROM users u LEFT JOIN teams t ON t.id = u.team_id"
+    "SELECT u.id, u.name, u.role, t.name, t.organized"
+    " FROM users u LEFT JOIN teams t ON t.id = u.team_id"
 )
 
 

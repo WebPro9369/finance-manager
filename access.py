@@ -1,7 +1,8 @@
 """Who may see what. Pure rules, no UI or storage.
 
 admin    everything, and the only role that can change users, teams, contents and settings
-manager  the members of their own team, and that team's records, which they can also edit
+manager  the members of their own team, and that team's records, which they can also edit;
+         if the admin set the cycle the team was organized in, no records of earlier cycles
 user     nothing of the finances: only their own daily report
 
 A manager who is in no team has no team to see, so they are treated as a user.
@@ -42,8 +43,22 @@ def visible_names(account: dict, users: pd.DataFrame) -> list[str] | None:
 
 
 def visible_entries(account: dict, entries: pd.DataFrame, users: pd.DataFrame) -> pd.DataFrame:
+    """The records this account may see. A manager sees those of their team's members,
+    and none of a cycle before the one the team was organized in (account["team_since"])."""
     names = visible_names(account, users)
-    return entries if names is None else entries[entries["name"].isin(names)]
+    if names is None:
+        return entries
+    seen = entries[entries["name"].isin(names)]
+    since = account.get("team_since")
+    if since and manages_team(account):
+        seen = seen[seen["cycle"].map(_cycle_order) >= _cycle_order(since)]
+    return seen
+
+
+def _cycle_order(cycle: str) -> tuple[int, int]:
+    """(year, month) of a cycle written MM/YYYY, to compare cycles in time."""
+    month, _, year = str(cycle).partition("/")
+    return (int(year), int(month)) if month.isdigit() and year.isdigit() else (0, 0)
 
 
 def can_edit_ledger(account: dict) -> bool:
