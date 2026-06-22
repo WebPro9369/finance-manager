@@ -280,6 +280,61 @@ export default function (component) {
 }
 """
 merged_cells = st.components.v2.component("ledger_merged_cells", js=MERGE_JS)
+
+# Like the status bar of a spreadsheet: when several cells are selected, the sum, the
+# average and the count of the numbers among them show under the table's right corner.
+# The grid is drawn on a canvas and keeps its selection to itself, so the script asks it
+# for a copy into a private holder (never the real clipboard) and reads the cells there.
+SELECTION_JS = r"""
+export default function (component) {
+  const run = (window.__ledgerSumRun || 0) + 1;
+  window.__ledgerSumRun = run;
+  document.querySelectorAll(".ledger-sum").forEach((old) => old.remove());
+  const box = document.createElement("div");
+  box.className = "ledger-sum";
+  document.body.appendChild(box);
+  let timer = 0;
+
+  const selected = () => {
+    const holder = document.querySelector('[class*="st-key-ledger_"] .stDataFrame');
+    if (!holder || !holder.contains(document.activeElement)) return "";
+    const data = new DataTransfer();
+    window.dispatchEvent(
+      new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true })
+    );
+    return data.getData("text/plain");
+  };
+
+  const show = () => {
+    if (window.__ledgerSumRun !== run) return stop();
+    const cells = selected().split(/[\t\n]/);
+    const numbers = cells
+      .map((cell) => cell.trim())
+      .filter((cell) => /^-?\d[\d,]*(\.\d+)?$/.test(cell))
+      .map((cell) => Number(cell.replace(/,/g, "")));
+    if (cells.length < 2 || !numbers.length) { box.textContent = ""; return; }
+    const { labels } = component.data;
+    const sum = numbers.reduce((a, b) => a + b, 0);
+    const text = (value) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    box.textContent = [
+      labels.sum + " " + text(sum),
+      labels.average + " " + text(sum / numbers.length),
+      labels.count + " " + numbers.length,
+    ].join("   ·   ");
+  };
+  // The selection changes with the mouse or the keyboard; look once it has settled.
+  const later = () => { clearTimeout(timer); timer = setTimeout(show, 60); };
+  const events = ["pointerup", "keyup"];
+  events.forEach((type) => document.addEventListener(type, later, true));
+  const stop = () => {
+    clearTimeout(timer);
+    events.forEach((type) => document.removeEventListener(type, later, true));
+    box.remove();
+  };
+  return stop;
+}
+"""
+selection_totals = st.components.v2.component("ledger_selection_totals", js=SELECTION_JS)
 TABLE_TOP = 208  # pixels taken by the navigation bar and the two rows above the table
 
 # ---------------------------------------------------------------- data + filters
@@ -310,7 +365,12 @@ ledger_columns = LEDGER_COLUMNS if admin else [c for c in LEDGER_COLUMNS if c !=
 st.html(
     """<style>
     .stMainBlockContainer {padding: 3.75rem 1.5rem 0 1.5rem;}
-    .st-key-viewport_height, .st-key-ledger_scroll, .st-key-ledger_merge {display: none;}
+    .st-key-viewport_height, .st-key-ledger_scroll, .st-key-ledger_merge,
+    .st-key-ledger_sum {display: none;}
+    .ledger-sum {
+        position: fixed; right: 1.6rem; bottom: 0.5rem; z-index: 5; pointer-events: none;
+        font-size: 0.85rem; font-variant-numeric: tabular-nums; opacity: 0.85;
+    }
     .ledger-merged {position: absolute; overflow: hidden; pointer-events: none; z-index: 1;}
     .ledger-merged > div {
         position: absolute; display: flex; align-items: center; box-sizing: border-box;
@@ -606,6 +666,10 @@ def merged_groups(edited: pd.DataFrame) -> list[dict]:
     return groups
 
 
+selection_totals(
+    data={"labels": {"sum": tr("Sum"), "average": tr("Average"), "count": tr("Count")}},
+    key="ledger_sum",
+)
 merged_cells(
     data={
         "groups": merged_groups(edited),
