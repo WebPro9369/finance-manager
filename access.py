@@ -2,9 +2,9 @@
 
 admin    everything, and the only role that can change users, teams, contents and settings
 manager  the members of their own team, and that team's records, which they can also edit
-user     their own records, read-only
+user     nothing of the finances: only their own daily report
 
-A manager who is in no team has no team to see, so they see their own records only.
+A manager who is in no team has no team to see, so they are treated as a user.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Finance Manager — run with: uv run streamlit run app.py"""
+"""Team Hub (the finance-manager project) — run with: uv run streamlit run app.py"""
 
 import streamlit as st
 
@@ -9,7 +9,7 @@ import db
 import network
 import ui
 
-st.set_page_config(page_title="Finance Manager", page_icon="💰", layout="wide")
+st.set_page_config(page_title=auth.APP_NAME, page_icon="🗂️", layout="wide")
 
 st.html(ui.APP_STYLE)
 
@@ -17,7 +17,7 @@ st.html(ui.APP_STYLE)
 # list of allowed addresses gets nothing but this message.
 if not network.is_allowed(st.context.ip_address, network.get_allowed()):
     st.error(
-        f"This computer ({network.tidy(st.context.ip_address)}) is not allowed to open Finance Manager. "
+        f"This computer ({network.tidy(st.context.ip_address)}) is not allowed to open {auth.APP_NAME}. "
         "Ask the admin to add its address in Settings."
     )
     st.stop()
@@ -56,6 +56,7 @@ if access.is_admin(account):
         page("views/users.py", "Users", "group"),
         page("views/teams.py", "Teams", "groups"),
         page("views/contents.py", "Contents", "label"),
+        page("views/reports.py", "Reports", "description"),
         page("views/settings.py", "Settings", "settings"),
     ]
 elif access.manages_team(account):
@@ -64,9 +65,12 @@ elif access.manages_team(account):
         page("views/summary.py", "Summary", "table_chart"),
         page("views/cycle.py", "Cycle breakdown", "calendar_month"),
         page("views/my_team.py", "My team", "groups"),
+        page("views/my_report.py", "My report", "edit_note"),
+        page("views/reports.py", "Team reports", "description"),
     ]
 else:
-    pages = [page("views/records.py", "My records", "account_balance_wallet", default=True)]
+    # A normal user sees nothing of the finances: only their daily report.
+    pages = [page("views/my_report.py", "My report", "edit_note", default=True)]
 pages.append(page("views/account.py", account["name"], "account_circle"))
 
 # Before the page runs: a page may stop early, and the login cookie must still be kept.
