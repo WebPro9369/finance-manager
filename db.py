@@ -17,6 +17,8 @@ from pathlib import Path
 import pandas as pd
 from PIL import Image, UnidentifiedImageError
 
+import network
+
 # FINANCE_DB points the app at another database file, e.g. a throwaway copy for testing.
 DB_PATH = Path(os.environ.get("FINANCE_DB") or Path(__file__).parent / "data" / "finance.db")
 
@@ -60,7 +62,8 @@ CREATE TABLE IF NOT EXISTS users (
     team_id  INTEGER REFERENCES teams(id),      -- optional; a user is in at most one team
     role     TEXT NOT NULL DEFAULT 'user',      -- admin, manager or user
     password TEXT,                              -- scrypt hash; NULL means they cannot log in
-    device   TEXT                               -- SHA-256 of the id of their one registered device
+    device   TEXT,                              -- SHA-256 of the id of their one registered device
+    address  TEXT                               -- network addresses they may log in from; NULL: any
 );
 CREATE TABLE IF NOT EXISTS sessions (
     token   TEXT PRIMARY KEY,                   -- SHA-256 of the token kept in the browser
@@ -101,6 +104,8 @@ def connect(path: Path | str | None = None):
             conn.execute("ALTER TABLE users ADD COLUMN password TEXT")
         if "device" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN device TEXT")
+        if "address" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN address TEXT")
         if "name_optional" not in {r[1] for r in conn.execute("PRAGMA table_info(contents)")}:
             conn.execute("ALTER TABLE contents ADD COLUMN name_optional INTEGER NOT NULL DEFAULT 0")
             # Until this setting existed, "sent to DS" was the one content allowed no name.
@@ -478,11 +483,12 @@ def list_users(path: Path | str | None = None) -> list[str]:
 def load_users(path: Path | str | None = None) -> pd.DataFrame:
     """Users sorted by name: birthday (datetime64, NaT if unset), team name, role,
     whether they have a password (`login`), whether a device is registered to them
-    (`device`), and their entry count."""
+    (`device`), the network addresses they may log in from (`address`, None for any),
+    and their entry count."""
     with connect(path) as conn:
         df = pd.read_sql_query(
             "SELECT u.id, u.name, u.birthday, t.name AS team, u.role,"
-            " u.password IS NOT NULL AS login, u.device IS NOT NULL AS device,"
+            " u.password IS NOT NULL AS login, u.device IS NOT NULL AS device, u.address,"
             " COUNT(e.id) AS entries"
             " FROM users u LEFT JOIN teams t ON t.id = u.team_id"
             " LEFT JOIN entries e ON e.name = u.name"
@@ -493,6 +499,14 @@ def load_users(path: Path | str | None = None) -> pd.DataFrame:
     df["team"] = df["team"].astype("object")
     df["login"] = df["login"].astype(bool)
     df["device"] = df["device"].astype(bool)
+    df["address"] = pd.Series(
+        [
+            ", ".join(network.show(rule) for rule in value.split()) if isinstance(value, str) else None
+            for value in df["address"].astype("object")
+        ],
+        index=df.index,
+        dtype="object",  # keeps None for "any computer" instead of NaN
+    )
     return df
 
 
@@ -504,6 +518,17 @@ def _role(user: dict, default: str = "user") -> str:
     if role not in ROLES:
         raise ValueError(f"Role must be one of {', '.join(ROLES)}, got {role!r}")
     return role
+
+
+def _address(user: dict) -> str | None:
+    """The addresses a user row asks for, as stored: tidy and space-separated, or None."""
+    address = user.get("address")
+    if _blank(address):
+        return None
+    try:
+        return " ".join(network.parse(address)) or None
+    except ValueError as err:
+        raise ValueError(f"Address of {str(user.get('name')).strip()!r}: {err}") from None
 
 
 def _user_fields(conn: sqlite3.Connection, user: dict) -> tuple[str, str | None, int | None]:
@@ -534,8 +559,8 @@ def _add_user(conn: sqlite3.Connection, user: dict) -> None:
     name, birthday, team_id = _user_fields(conn, user)
     try:
         conn.execute(
-            "INSERT INTO users (name, birthday, team_id, role) VALUES (?, ?, ?, ?)",
-            (name, birthday, team_id, _role(user)),
+            "INSERT INTO users (name, birthday, team_id, role, address) VALUES (?, ?, ?, ?, ?)",
+            (name, birthday, team_id, _role(user), _address(user)),
         )
     except sqlite3.IntegrityError:
         raise ValueError(f"User {name!r} already exists") from None
@@ -548,9 +573,11 @@ def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
     to the other, who keeps their own details and login, and this user is removed.
     """
     name, birthday, team_id = _user_fields(conn, user)
-    old, old_role = conn.execute(
-        "SELECT name, role FROM users WHERE id = ?", (int(user_id),)
+    old, old_role, old_address = conn.execute(
+        "SELECT name, role, address FROM users WHERE id = ?", (int(user_id),)
     ).fetchone()
+    # A row that says nothing about the address leaves it as it is.
+    address = _address(user) if "address" in user else old_address
     other = conn.execute(
         "SELECT name FROM users WHERE name = ? AND id != ?", (name, int(user_id))
     ).fetchone()
@@ -561,8 +588,9 @@ def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
         return
     try:
         conn.execute(
-            "UPDATE users SET name = ?, birthday = ?, team_id = ?, role = ? WHERE id = ?",
-            (name, birthday, team_id, _role(user, old_role), int(user_id)),
+            "UPDATE users SET name = ?, birthday = ?, team_id = ?, role = ?, address = ?"
+            " WHERE id = ?",
+            (name, birthday, team_id, _role(user, old_role), address, int(user_id)),
         )
     except sqlite3.IntegrityError:
         raise ValueError(f"User {name!r} already exists") from None
@@ -595,8 +623,8 @@ def save_users(
 ) -> None:
     """Apply a batch of user changes by user id. If any one is invalid, none are applied.
 
-    User rows are dicts with `name`, and optionally `birthday`, `team` (a team name) and
-    `role`. The last admin who can log in cannot be removed or given another role.
+    User rows are dicts with `name`, and optionally `birthday`, `team` (a team name),
+    `role` and `address` (the network addresses they may log in from; empty for any). The last admin who can log in cannot be removed or given another role.
     """
     with connect(path) as conn:
         had_admin = _admin_count(conn) > 0
@@ -776,6 +804,19 @@ def device_matches(user_id: int, device: str | None, path: Path | str | None = N
     with connect(path) as conn:
         row = conn.execute("SELECT device FROM users WHERE id = ?", (int(user_id),)).fetchone()
     return bool(row and row[0]) and hmac.compare_digest(row[0], _token_hash(device))
+
+
+def address_matches(user_id: int, ip: str | None, path: Path | str | None = None) -> bool:
+    """Whether this user may use the app from the computer at `ip`.
+
+    Anyone without an address of their own may use any computer. `ip` is None on the
+    computer that runs the app, which is nobody's assigned address.
+    """
+    with connect(path) as conn:
+        row = conn.execute("SELECT address FROM users WHERE id = ?", (int(user_id),)).fetchone()
+    if row is None:
+        return False
+    return not row[0] or network.matches(ip, row[0].split())
 
 
 def reset_device(user_id: int, path: Path | str | None = None) -> None:

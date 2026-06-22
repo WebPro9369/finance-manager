@@ -10,8 +10,6 @@ import ipaddress
 import re
 from pathlib import Path
 
-import db
-
 KEY = "allowed_addresses"
 
 
@@ -56,16 +54,14 @@ def tidy(ip: str | None) -> str | None:
         return ip
 
 
-def is_allowed(ip: str | None, rules: list[str]) -> bool:
-    """Whether a computer at `ip` may open the app. `ip` is None on the computer running it."""
-    if ip is None or not rules:
-        return True
+def matches(ip: str | None, rules: list[str]) -> bool:
+    """Whether `ip` is one of the addresses in `rules`. Nothing is let in by default."""
     try:
-        address = _address(ip)
+        address = _address(ip) if ip else None
     except ValueError:
         return False
-    if address.is_loopback:
-        return True
+    if address is None:
+        return False
     for rule in rules:
         network = ipaddress.ip_network(rule)
         if address.version == network.version and address in network:
@@ -73,7 +69,21 @@ def is_allowed(ip: str | None, rules: list[str]) -> bool:
     return False
 
 
+def is_allowed(ip: str | None, rules: list[str]) -> bool:
+    """Whether a computer at `ip` may open the app. `ip` is None on the computer running it."""
+    if ip is None or not rules:
+        return True
+    try:
+        if _address(ip).is_loopback:
+            return True
+    except ValueError:
+        return False
+    return matches(ip, rules)
+
+
 def get_allowed(path: Path | str | None = None) -> list[str]:
+    import db  # db uses parse() for a user's own address, so it cannot be imported above
+
     with db.connect(path) as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (KEY,)).fetchone()
     return row[0].split() if row else []
@@ -87,6 +97,8 @@ def set_allowed(text: str, path: Path | str | None = None, own_ip: str | None = 
             f"This list does not include the computer you are on ({own_ip}). "
             "Add it, or you would be shut out as soon as you save."
         )
+    import db
+
     with db.connect(path) as conn:
         conn.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?)"
