@@ -115,6 +115,13 @@ last 30 days, and repeated wrong passwords lock a login for a while. The app
 itself speaks plain HTTP, so put it behind HTTPS (a reverse proxy or a tunnel)
 before exposing it to the internet.
 
+To let only certain computers in, the admin lists their network addresses under
+**Settings → Allowed computers**: single addresses (`192.168.1.20`) or ranges
+(`192.168.1.0/24`). Any other computer is refused before the login screen. An empty
+list lets every computer in, and the computer that runs the app is always let in, so
+a wrong list can be fixed from there. Behind a reverse proxy the app sees the proxy's
+address, so apply the restriction in the proxy instead.
+
 ## Development
 
 ```bash
@@ -128,6 +135,7 @@ uv run pytest
 | `access.py` | What each role may see and change |
 | `auth.py` | Login, sessions and device registration |
 | `backup.py` | Daily and manual copies of the database |
+| `network.py` | The list of network addresses allowed to open the app |
 | `excel_import.py` | Reading and checking Excel sheets |
 | `filters.py` | Ledger filters and sorting |
 | `summary.py` | The numbers behind the two report pages |
