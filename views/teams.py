@@ -53,7 +53,6 @@ def add() -> None:
     name = st.session_state["new_team"]
     if name.strip():
         changed(db.save_teams, [], {}, [name], done=tr("Added {0}", name.strip()))
-    st.session_state["new_team"] = ""
 
 
 if error := st.session_state.pop("teams_error", None):
@@ -108,9 +107,12 @@ for team in teams.itertuples():
         args=(team.id, team.name),
     )
 
-new_col, add_col = st.columns([2, 8], vertical_alignment="bottom")
-new_col.text_input(tr("New team"), key="new_team", placeholder=tr("Team name"), on_change=add)
-add_col.button(tr("Add team"), on_click=add)
+# A form, so the name is added once: by Enter or by the button, never by both. Without it,
+# leaving the box added the team and the button press then tried to add it again.
+with st.form("add_team", border=False, clear_on_submit=True):
+    new_col, add_col = st.columns([2, 8], vertical_alignment="bottom")
+    new_col.text_input(tr("New team"), key="new_team", placeholder=tr("Team name"))
+    add_col.form_submit_button(tr("Add team"), on_click=add)
 
 teamless = [name for name in everyone if team_of[name] is None]
 if not everyone:
