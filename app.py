@@ -57,6 +57,7 @@ if access.is_admin(account):
         page("views/teams.py", "Teams", "groups"),
         page("views/contents.py", "Contents", "label"),
         page("views/reports.py", "Reports", "description"),
+        page("views/jobs.py", "Jobs", "work"),
         page("views/settings.py", "Settings", "settings"),
     ]
 elif access.manages_team(account):
@@ -66,11 +67,15 @@ elif access.manages_team(account):
         page("views/cycle.py", "Cycle breakdown", "calendar_month"),
         page("views/my_team.py", "My team", "groups"),
         page("views/my_report.py", "My report", "edit_note"),
+        page("views/my_jobs.py", "My jobs", "work"),
         page("views/reports.py", "Team reports", "description"),
     ]
 else:
     # A normal user sees nothing of the finances: only their daily report.
-    pages = [page("views/my_report.py", "My report", "edit_note", default=True)]
+    pages = [
+        page("views/my_report.py", "My report", "edit_note", default=True),
+        page("views/my_jobs.py", "My jobs", "work"),
+    ]
 pages.append(page("views/account.py", account["name"], "account_circle"))
 
 # Before the page runs: a page may stop early, and the login cookie must still be kept.
