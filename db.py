@@ -74,9 +74,33 @@ CREATE TABLE IF NOT EXISTS reports (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     date    TEXT NOT NULL,                      -- ISO YYYY-MM-DD: the day the report is for
-    text    TEXT NOT NULL,
+    text    TEXT NOT NULL,                      -- the whole report, before it had parts
     updated TEXT NOT NULL,                      -- ISO date-time it was last handed in
+    admin_note TEXT NOT NULL DEFAULT '',        -- a message only the admin reads
+    approved TEXT,                              -- ISO date-time the admin approved it; NULL: not yet
     UNIQUE (user_id, date)
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title   TEXT NOT NULL,
+    salary  REAL,                               -- optional
+    started TEXT,                               -- ISO YYYY-MM-DD, optional
+    stack    TEXT NOT NULL DEFAULT '',          -- the technologies used on the job
+    platform TEXT NOT NULL DEFAULT ''           -- where the job is from, e.g. a freelance site
+);
+CREATE TABLE IF NOT EXISTS report_topics (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS report_items (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_id INTEGER NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+    kind      TEXT NOT NULL,                    -- 'job' or 'topic'
+    ref_id    INTEGER,                          -- the job or topic it was written under
+    title     TEXT NOT NULL,                    -- its name then, kept if it is later removed
+    text      TEXT NOT NULL,
+    hours     REAL                              -- hours worked on it that day; NULL if not given
 );
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
@@ -114,6 +138,19 @@ def connect(path: Path | str | None = None):
             conn.execute("ALTER TABLE users ADD COLUMN device TEXT")
         if "address" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN address TEXT")
+        # Jobs tables from before the tech stack and platform were added.
+        job_columns = {r[1] for r in conn.execute("PRAGMA table_info(jobs)")}
+        if "stack" not in job_columns:
+            conn.execute("ALTER TABLE jobs ADD COLUMN stack TEXT NOT NULL DEFAULT ''")
+        if "platform" not in job_columns:
+            conn.execute("ALTER TABLE jobs ADD COLUMN platform TEXT NOT NULL DEFAULT ''")
+        if "hours" not in {r[1] for r in conn.execute("PRAGMA table_info(report_items)")}:
+            conn.execute("ALTER TABLE report_items ADD COLUMN hours REAL")
+        if "approved" not in {r[1] for r in conn.execute("PRAGMA table_info(reports)")}:
+            conn.execute("ALTER TABLE reports ADD COLUMN approved TEXT")
+        # Reports from before they were split into parts.
+        if "admin_note" not in {r[1] for r in conn.execute("PRAGMA table_info(reports)")}:
+            conn.execute("ALTER TABLE reports ADD COLUMN admin_note TEXT NOT NULL DEFAULT ''")
         if "name_optional" not in {r[1] for r in conn.execute("PRAGMA table_info(contents)")}:
             conn.execute("ALTER TABLE contents ADD COLUMN name_optional INTEGER NOT NULL DEFAULT 0")
             # Until this setting existed, "sent to DS" was the one content allowed no name.
@@ -595,7 +632,8 @@ def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
         conn.execute(
             "UPDATE OR IGNORE reports SET user_id = ? WHERE user_id = ?", (other[1], int(user_id))
         )
-        conn.execute("DELETE FROM reports WHERE user_id = ?", (int(user_id),))
+        _delete_reports(conn, user_id)
+        conn.execute("UPDATE jobs SET user_id = ? WHERE user_id = ?", (other[1], int(user_id)))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
         conn.execute("DELETE FROM users WHERE id = ?", (int(user_id),))
         return
@@ -610,6 +648,14 @@ def _update_user(conn: sqlite3.Connection, user_id: int, user: dict) -> None:
     conn.execute("UPDATE entries SET name = ? WHERE name = ?", (name, old))
 
 
+def _delete_reports(conn: sqlite3.Connection, user_id: int) -> None:
+    conn.execute(
+        "DELETE FROM report_items WHERE report_id IN (SELECT id FROM reports WHERE user_id = ?)",
+        (int(user_id),),
+    )
+    conn.execute("DELETE FROM reports WHERE user_id = ?", (int(user_id),))
+
+
 def _delete_user(conn: sqlite3.Connection, user_id: int) -> None:
     """Remove a user. Refused while they still have entries."""
     (name,) = conn.execute("SELECT name FROM users WHERE id = ?", (int(user_id),)).fetchone()
@@ -620,7 +666,8 @@ def _delete_user(conn: sqlite3.Connection, user_id: int) -> None:
             "removed. Delete or reassign those entries first."
         )
     conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
-    conn.execute("DELETE FROM reports WHERE user_id = ?", (int(user_id),))
+    _delete_reports(conn, user_id)
+    conn.execute("DELETE FROM jobs WHERE user_id = ?", (int(user_id),))
     conn.execute("DELETE FROM users WHERE id = ?", (int(user_id),))
 
 
