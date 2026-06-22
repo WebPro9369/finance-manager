@@ -155,11 +155,19 @@ Everything is in the `data/` folder next to the code, which Git ignores:
 - `data/screenshots/` — the uploaded images
 
 A copy of the database is made automatically on the first use of the app each
-day, in `data/backups/daily/`, and the last 14 are kept. The Settings page lists
-the copies, lets you download one, and has a **Back up now** button. To go back
-to a copy, stop the app, replace `data/finance.db` with it and start the app
-again. These copies sit on the same disk and do not include screenshots, so
-still copy the whole `data/` folder somewhere else from time to time. To point the app at another database
+day, in `data/backups/daily/`, and the last 14 are kept. Each backup also saves
+the new screenshots, in `data/backups/screenshots/`. The Settings page lists the
+copies, lets you download one, and has a **Back up now** button.
+
+- **Second folder** — the copies sit on the same disk as the app. Under
+  **Settings → Backups** give the full path of a folder on another disk or a
+  network share, and every copy is put there as well.
+- **Restore** — pick a copy and press **Restore…** to go back to it. The
+  database as it is now is saved as a copy first, screenshots of that time are
+  brought back, and everyone but the admin doing it has to log in again. That
+  admin's password, and the list of allowed computers, stay as they are now.
+
+To point the app at another database
 file, for example a copy to try things on, set `FINANCE_DB`:
 
 ```bash
@@ -201,7 +209,7 @@ uv run pytest
 | `db.py` | Storage and all the rules for entries, users, teams and contents |
 | `access.py` | What each role may see and change |
 | `auth.py` | Login, sessions and device registration |
-| `backup.py` | Daily and manual copies of the database |
+| `backup.py` | Daily and manual copies of the database and screenshots, the second folder, restore |
 | `network.py` | The list of network addresses allowed to open the app |
 | `reports.py` | Daily reports, people's jobs and the report topics |
 | `i18n.py` | Languages and wording: `tr()`, which every text of the app goes through |

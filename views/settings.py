@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+import auth
 import backup
 import db
 import network
@@ -153,11 +154,39 @@ st.caption(
     tr(
         "A copy of the database is made by itself the first time the app is used each day, and "
         "the last {0} daily copies are kept. Copies you make here with the button are kept until "
-        "you delete the file. Screenshots are not part of a copy. To go back to a copy: stop the "
-        "app, replace data/finance.db with the copy, and start the app again.",
+        "you delete the file. Each backup also saves the new screenshots.",
         backup.KEEP_DAYS,
     )
 )
+if notice := st.session_state.pop("backup_notice", None):
+    st.success(notice)
+
+st.caption(
+    tr(
+        "Second folder: the copies sit on the same disk as the app, so a broken disk would take "
+        "them too. Give the full path of a folder on another disk or a network share, on the "
+        "computer that runs the app, and every copy is put there as well. Leave it empty for "
+        "none.",
+    )
+)
+with st.form("second_folder_form", border=False):
+    second_text = st.text_input(
+        tr("Second folder"),
+        value=str(backup.get_second_folder() or ""),
+        placeholder=tr("Empty: no second folder"),
+        label_visibility="collapsed",
+        width=520,
+    )
+    if st.form_submit_button(tr("Save"), type="primary"):
+        try:
+            second = backup.set_second_folder(second_text)
+        except ValueError as err:
+            st.error(str(err))
+        else:
+            st.toast(
+                tr("Copies also go to {0} now", second) if second else tr("No second folder now")
+            )
+
 if st.button(tr("Back up now")):
     try:
         made = backup.backup_now()
@@ -184,12 +213,50 @@ else:
         width=760,
     )
     chosen = st.selectbox(
-        tr("Download a copy"),
+        tr("Download or restore a copy"),
         backups,
         format_func=lambda b: b.made.strftime(f"{DATE_STRF} %H:%M")
         + ("" if b.automatic else "  ·  " + tr("by hand")),
         width=260,
     )
-    st.download_button(
-        tr("Download"), chosen.path.read_bytes(), file_name=chosen.path.name, mime="application/x-sqlite3"
-    )
+    when = chosen.made.strftime(f"{DATE_STRF} %H:%M")
+    with st.container(horizontal=True):
+        st.download_button(
+            tr("Download"),
+            chosen.path.read_bytes(),
+            file_name=chosen.path.name,
+            mime="application/x-sqlite3",
+        )
+        with st.popover(tr("Restore…")):
+            st.write(
+                tr(
+                    "Go back to the copy of {0}? Everything changed since then is undone, for "
+                    "everyone: records, users, reports, settings. The database as it is now is "
+                    "saved as a copy first, so you can come back to it. Everyone but you has to "
+                    "log in again.",
+                    when,
+                )
+            )
+            if st.button(tr("Restore the copy of {0}", when), type="primary"):
+                try:
+                    done = backup.restore(chosen.path, keep_login=auth.account()["id"])
+                except Exception as err:  # noqa: BLE001
+                    st.error(tr("The copy could not be restored: {0}", err))
+                else:
+                    # Every login was ended; keep the admin who did this logged in.
+                    st.session_state["auth_user_id"] = done["user_id"]
+                    st.session_state["auth_token"] = db.create_session(done["user_id"])
+                    notice = tr(
+                        "Restored the copy of {0}. The state before it is saved as {1}.",
+                        when,
+                        done["saved"].name,
+                    )
+                    if done["missing"]:
+                        notice += " " + plural(
+                            done["missing"],
+                            "{0} screenshot of that time could not be found.",
+                            "{0} screenshots of that time could not be found.",
+                        )
+                    st.session_state["backup_notice"] = notice
+                    st.cache_data.clear()
+                    st.rerun()
