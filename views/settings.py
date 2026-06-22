@@ -7,6 +7,7 @@ import streamlit as st
 import backup
 import db
 import network
+import reports
 from ui import DATE_STRF, fmt, require_admin
 
 require_admin()
@@ -63,6 +64,41 @@ with st.form("starting_balance_form", border=False):
             st.error(str(err))
         else:
             st.toast(f"Starting balance saved: {fmt(db.get_starting_balance())}")
+
+st.subheader("Report topics")
+st.caption(
+    "The topics people can file their work under in the Work done part of a daily report. "
+    "They pick the ones that apply; they cannot invent their own. Type in the empty bottom "
+    "row to add a topic, double-click a name to rename it, or tick a row and press the bin "
+    "icon to remove it. Then press Save. Reports already handed in keep the topic names "
+    "they were written under."
+)
+topics = reports.load_topics()
+edited_topics = st.data_editor(
+    topics,
+    key=f"topics_{st.session_state.get('topics_no', 0)}",
+    hide_index=True,
+    width=420,
+    num_rows="dynamic",
+    column_order=["name"],
+    column_config={"name": st.column_config.TextColumn("Topic", required=True)},
+)
+if st.button("Save topics", type="primary"):
+    before = topics.set_index("id")
+    kept = edited_topics.dropna(subset=["id"]).astype({"id": int}).set_index("id")
+    removed = [tid for tid in before.index if tid not in kept.index]
+    renamed = {
+        tid: row["name"] for tid, row in kept.iterrows() if row["name"] != before.at[tid, "name"]
+    }
+    added = edited_topics[edited_topics["id"].isna()]["name"].tolist()
+    try:
+        reports.save_topics(removed, renamed, added)
+    except ValueError as err:
+        st.error(str(err))
+    else:
+        st.session_state["topics_no"] = st.session_state.get("topics_no", 0) + 1
+        st.toast(f"Saved: {len(added)} added, {len(renamed)} renamed, {len(removed)} removed")
+        st.rerun()
 
 st.subheader("Allowed computers")
 own_ip = network.tidy(st.context.ip_address)
