@@ -10,6 +10,10 @@ import streamlit as st
 import db
 import network
 
+# The name on the login screen and the browser tab. Normal users see nothing of the
+# finances, so it does not mention them. Change it here to rename the app.
+APP_NAME = "Team Hub"
+
 # Browsers share cookies between ports of one host, so the port is part of the name:
 # two copies of the app on one machine then keep separate logins.
 COOKIE = f"fm_session_{st.get_option('server.port')}"
@@ -146,7 +150,7 @@ def _record_failure(name: str) -> None:
 def login_screen() -> None:
     _, middle, _ = st.columns([1, 1.2, 1])
     with middle:
-        st.title("Finance Manager")
+        st.title(APP_NAME)
         with st.form("login"):
             name = st.text_input("Name")
             password = st.text_input("Password", type="password")
@@ -183,7 +187,7 @@ def setup_screen() -> None:
     """First run: nobody can log in yet, so the admin account is created here."""
     _, middle, _ = st.columns([1, 1.4, 1])
     with middle:
-        st.title("Finance Manager")
+        st.title(APP_NAME)
         st.subheader("Create the admin account")
         # Until an admin exists anyone reaching this page could claim the app, so the
         # first account can only be made on the computer that runs it.
